@@ -1,0 +1,2083 @@
+<title>TaskDeck 自动任务工作台</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Noto+Serif+SC:wght@900&display=swap">
+<style>
+/* 布局：指挥所终端。纯黑底，橙色是常态信号色，红色只用于警报，绿色表示正常。
+   最上面一张明朝体大字标题卡配一面蜂巢状态墙；各分区是带编号的直角面板，没有圆角。只做这一种深色外观。 */
+:root {
+  color-scheme: dark;
+  --black: #000000;
+  --panel: #0a0a0a;
+  --panel-2: #141008;
+  --orange: #ff7a1a;
+  --orange-dim: rgba(255, 122, 26, 0.38);
+  --amber: #ffc21a;
+  --red: #ff1f1f;
+  --green: #3dff7a;
+  --cyan: #2ff3ff;
+  --fg: #f4ede2;
+  --muted: #a8937a;
+  --faint: #5c4d3c;
+  --serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --cond: "Barlow Condensed", "DIN Condensed", "Arial Narrow", -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --text: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --hazard: repeating-linear-gradient(-45deg, var(--orange) 0 10px, #000 10px 20px);
+  --hazard-red: repeating-linear-gradient(-45deg, var(--red) 0 10px, #000 10px 20px);
+}
+html { background: var(--black); }
+body {
+  background-color: var(--black);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v33L28 65 0 49V16zM28 65v32M0 49l-28 16M56 49l28 16' fill='none' stroke='%23ff7a1a' stroke-opacity='.07' stroke-width='1'/%3E%3C/svg%3E");
+  color: var(--fg); font-family: var(--text); font-size: 15px; line-height: 1.55; min-height: 100%;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 56px; -webkit-text-size-adjust: 100%;
+}
+/* 扫描线：整页蒙一层很淡的横纹，像老式显示器 */
+body::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 20; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0 1px, transparent 1px 3px); mix-blend-mode: multiply; }
+.page { max-width: 780px; margin-inline: auto; display: flex; flex-direction: column; gap: 34px; }
+p { margin: 0; }
+.num { font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; cursor: pointer; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.cond { font-family: var(--cond); letter-spacing: 0.1em; text-transform: uppercase; }
+
+/* ───── 动态效果 ─────
+   开机自检：打开页面时黑屏逐行出字，然后向上掀开。
+   滚动条：标题下面一条不停滚动的状态字幕，警报时变红。
+   扫描光：一道横向的光定时从上到下扫过状态面板。
+   这些都只是装饰：任何一个动画不播放，页面上的字和状态仍然是完整、正确的。 */
+.boot { position: fixed; inset: 0; z-index: 40; background: #000; display: flex; flex-direction: column; justify-content: center; gap: 0; transition: transform 0.55s cubic-bezier(0.7, 0, 0.2, 1); }
+.boot[data-done] { transform: translateY(-102%); }
+.boot::before, .boot::after { content: ""; height: 18px; background: var(--hazard); background-size: 28.28px 100%; animation: march 0.6s linear infinite; }
+.boot::before { position: absolute; inset: 0 0 auto 0; }
+.boot::after { position: absolute; inset: auto 0 0 0; }
+.boot-inner { padding: 0 max(22px, env(safe-area-inset-left, 0px)); max-width: 780px; margin-inline: auto; width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; }
+.boot-title { font-family: var(--serif); font-weight: 900; font-size: clamp(44px, 13vw, 84px); line-height: 0.95; letter-spacing: -0.05em; transform: scaleX(0.86); transform-origin: left; color: var(--fg); margin-bottom: 14px; }
+.boot-line { font-family: var(--cond); font-size: 17px; letter-spacing: 0.12em; color: var(--orange); display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px dashed var(--orange-dim); padding: 3px 0; }
+.boot-line b { color: var(--green); font-weight: 700; }
+/* 开场：操作舱插入机体接口 → 锁定 → 同步率升满 → 掀开。每一步都由定时器直接落到位，动画不播也不会卡住。 */
+.plug-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-family: var(--serif); font-weight: 900; font-size: 22px; letter-spacing: -0.02em; color: var(--fg); }
+.plug-code { font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.2em; color: var(--orange); white-space: nowrap; }
+.plug-stage { position: relative; border: 1px solid var(--orange-dim); background: repeating-linear-gradient(0deg, rgba(255,122,26,0.05) 0 1px, transparent 1px 22px), repeating-linear-gradient(90deg, rgba(255,122,26,0.05) 0 1px, transparent 1px 22px), #050403; }
+.plug-svg { display: block; width: 100%; height: 100%; }
+/* 版式：左边约九成是同步率双曲线图，右边约一成是插入画面。 */
+.plug-main { display: grid; grid-template-columns: minmax(0, 1fr) max(10%, 46px); gap: 6px; height: min(50vh, 460px); }
+.plug-main .plug-sync { height: auto; margin: 0; }
+.plug-main .plug-sync b#plug-rate { font-size: clamp(40px, 13vw, 76px); right: 10px; top: 30px; }
+.plug-main .plug-sync-label { left: 10px; top: 10px; }
+.plug-main .plug-status { left: 10px; top: auto; bottom: 10px; z-index: 2; text-shadow: 0 0 10px #000, 0 0 4px #000; }
+.plug-main .plug-status b { position: static; color: var(--orange); line-height: 1; font-family: var(--serif); font-size: clamp(30px, 9vw, 46px); letter-spacing: -0.04em; text-shadow: inherit; }
+.plug-main .plug-cam { display: none !important; }
+.plug-main .plug-stage[data-3d]::before, .plug-main .plug-stage[data-3d]::after { display: none; }
+.plug-rails line { stroke: var(--orange-dim); stroke-width: 1; stroke-dasharray: 4 5; }
+.plug-rails path { stroke: var(--orange); stroke-width: 1.5; fill: none; }
+.dock-armor { fill: #100c08; stroke: var(--orange); stroke-width: 1.5; }
+.dock-lines { fill: none; stroke: rgba(255,122,26,0.45); stroke-width: 1; }
+.dock-shaft { fill: #000; stroke: var(--orange); stroke-width: 1; }
+.dock-depth { fill: none; stroke: var(--orange); stroke-width: 1; }
+.dock-bolt { fill: #2a2118; stroke: rgba(255,122,26,0.6); stroke-width: 1; }
+.dock-text { font-family: "Barlow Condensed", sans-serif; font-weight: 700; font-size: 9px; letter-spacing: 1.5px; fill: rgba(255,122,26,0.7); }
+.plug-capsule { transform: translateY(-220px); transition: transform 1.15s cubic-bezier(0.5, 0, 0.15, 1); }
+.plug-window { fill: #3a2a12; transition: fill 0.3s; }
+.plug-3d { position: absolute; inset: 0; display: none; }
+.plug-3d canvas { display: block; width: 100% !important; height: 100% !important; }
+.plug-stage[data-3d] .plug-3d { display: block; }
+.plug-stage[data-3d] .plug-svg { visibility: hidden; }
+.plug-stage[data-3d]::before, .plug-stage[data-3d]::after { content: ""; position: absolute; left: 0; right: 0; height: 9%; background: #000; z-index: 1; pointer-events: none; }
+.plug-stage[data-3d]::before { top: 0; border-bottom: 1px solid var(--orange-dim); }
+.plug-stage[data-3d]::after { bottom: 0; border-top: 1px solid var(--orange-dim); }
+.plug-cam { position: absolute; right: 10px; bottom: 1.5%; z-index: 2; display: none; align-items: center; gap: 6px; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.2em; color: var(--orange); }
+.plug-stage[data-3d] .plug-cam { display: flex; }
+.plug-cam i { width: 8px; height: 8px; background: var(--red); border-radius: 50%; animation: blink 0.7s steps(2, jump-none) infinite; }
+.plug-stage[data-3d] .plug-status { z-index: 2; top: 11%; text-shadow: 0 0 10px #000, 0 0 4px #000; }
+.plug-stage[data-reset] .plug-capsule, .plug-stage[data-reset] .plug-marker, .plug-stage[data-reset] .plug-clamp { transition: none !important; }
+.plug-clamp { fill: #2a2118; stroke: var(--orange); stroke-width: 1; transition: transform 0.22s cubic-bezier(0.7, 0, 0.3, 1), fill 0.2s; }
+.plug-gauge line, .plug-gauge path { stroke: var(--orange); stroke-width: 1; fill: none; }
+.plug-gauge .plug-marker { fill: var(--orange); stroke: none; transform: translateY(14px); transition: transform 1.15s cubic-bezier(0.5, 0, 0.15, 1), fill 0.2s; }
+.plug-stage[data-step="1"] .plug-capsule, .plug-stage[data-step="2"] .plug-capsule, .plug-stage[data-step="3"] .plug-capsule { transform: translateY(100px); }
+.plug-stage[data-step="1"] .plug-marker, .plug-stage[data-step="2"] .plug-marker, .plug-stage[data-step="3"] .plug-marker { transform: translateY(312px); }
+.plug-stage[data-step="2"] .plug-clamp-l, .plug-stage[data-step="3"] .plug-clamp-l { transform: translateX(10px); fill: var(--green); }
+.plug-stage[data-step="2"] .plug-clamp-r, .plug-stage[data-step="3"] .plug-clamp-r { transform: translateX(-10px); fill: var(--green); }
+.plug-stage[data-step="2"] .plug-marker, .plug-stage[data-step="3"] .plug-marker { fill: var(--green); }
+.plug-stage[data-step="2"] .plug-window, .plug-stage[data-step="3"] .plug-window { fill: var(--green); filter: drop-shadow(0 0 4px var(--green)); }
+.plug-stage[data-step="2"] { animation: plug-thud 0.28s steps(4, jump-none) 1; }
+@keyframes plug-thud { 0% { transform: translateY(0); } 25% { transform: translateY(5px); } 50% { transform: translateY(-3px); } 75% { transform: translateY(2px); } 100% { transform: translateY(0); } }
+.plug-status { position: absolute; left: 12px; top: 10px; display: flex; flex-direction: column; gap: 2px; }
+.plug-status b { font-family: var(--serif); font-weight: 900; font-size: clamp(30px, 9vw, 46px); line-height: 1; letter-spacing: -0.04em; transform: scaleX(0.86); transform-origin: left; color: var(--orange); }
+.plug-status span { font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.24em; color: var(--orange); }
+.plug-main[data-step="2"] .plug-status b, .plug-main[data-step="2"] .plug-status span, .plug-main[data-step="3"] .plug-status b, .plug-main[data-step="3"] .plug-status span { color: var(--green); }
+.plug-main[data-tone="bad"][data-step="3"] .plug-status b, .plug-main[data-tone="bad"][data-step="3"] .plug-status span { color: var(--red); }
+/* 同步率：两条波形曲线，同步率越高越重合，到 100% 完全叠成一条；右上是百分比。 */
+.plug-sync { position: relative; height: 84px; border: 1px solid var(--orange-dim); background: #050403; margin: 6px 0 8px; overflow: hidden; }
+.plug-sync canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.plug-sync-label { position: absolute; left: 8px; top: 5px; font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.18em; color: var(--orange); text-shadow: 0 0 6px #000; }
+.plug-sync b { position: absolute; right: 8px; top: 2px; font-family: var(--cond); font-weight: 700; font-size: 30px; line-height: 1; letter-spacing: 0.02em; color: var(--green); font-variant-numeric: tabular-nums; text-shadow: 0 0 8px #000, 0 0 3px #000; }
+.boot-line[data-tone="bad"] b { color: var(--red); }
+.ticker { overflow: hidden; border-bottom: 1px solid var(--orange-dim); background: #0a0500; padding: 5px 0; }
+.ticker-run { display: inline-flex; gap: 0; white-space: nowrap; font-family: var(--cond); font-weight: 600; font-size: 15px; letter-spacing: 0.22em; color: var(--orange); animation: ticker 26s linear infinite; will-change: transform; }
+.ticker-run span { padding-right: 48px; }
+html[data-alert="on"] .ticker { background: var(--red); }
+html[data-alert="on"] .ticker-run { color: #000; font-weight: 700; animation-duration: 9s; }
+@keyframes ticker { to { transform: translateX(-50%); } }
+html[data-alert="on"] body::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 19; box-shadow: inset 0 0 90px 6px rgba(255, 31, 31, 0.38); animation: vignette 1s steps(2, jump-none) infinite; }
+@keyframes vignette { 50% { opacity: 0.25; } }
+.stripe { background-size: 28.28px 100%; animation: march 2.4s linear infinite; }
+.scan { position: absolute; left: 0; right: 0; top: 0; height: 90px; pointer-events: none; background: linear-gradient(180deg, transparent, rgba(255, 122, 26, 0.16) 70%, rgba(255, 170, 80, 0.5) 98%, transparent); animation: scan 5.5s cubic-bezier(0.4, 0, 0.6, 1) infinite; mix-blend-mode: screen; }
+.hero[data-tone="bad"] .scan { background: linear-gradient(180deg, transparent, rgba(255, 31, 31, 0.2) 70%, rgba(255, 80, 80, 0.6) 98%, transparent); animation-duration: 2.2s; }
+@keyframes scan { 0% { transform: translateY(-100px); } 60%, 100% { transform: translateY(900px); } }
+.scan-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.tc-big { animation: glitch 7s steps(1) infinite; }
+@keyframes glitch {
+  0%, 91%, 100% { transform: scaleX(0.86); text-shadow: 0 0 40px rgba(61, 255, 122, 0.28); clip-path: none; }
+  92% { transform: scaleX(0.86) translateX(-5px) skewX(-8deg); text-shadow: 5px 0 var(--red), -5px 0 var(--cyan); clip-path: inset(12% 0 48% 0); }
+  94% { transform: scaleX(0.86) translateX(6px); text-shadow: -4px 0 var(--red), 4px 0 var(--cyan); clip-path: inset(55% 0 8% 0); }
+  96% { transform: scaleX(0.86) translateX(-2px) skewX(4deg); text-shadow: 3px 0 var(--red), -3px 0 var(--cyan); clip-path: none; }
+}
+.hero[data-tone="bad"] .tc-big { animation: glitch-bad 1.6s steps(1) infinite; }
+@keyframes glitch-bad {
+  0%, 70%, 100% { transform: scaleX(0.86); text-shadow: 0 0 34px rgba(255, 31, 31, 0.6); clip-path: none; }
+  72% { transform: scaleX(0.86) translateX(-7px) skewX(-10deg); text-shadow: 7px 0 #fff, -7px 0 var(--cyan); clip-path: inset(8% 0 52% 0); }
+  76% { transform: scaleX(0.86) translateX(8px); text-shadow: -6px 0 #fff, 6px 0 var(--cyan); clip-path: inset(50% 0 6% 0); }
+  80% { transform: scaleX(0.86) translateX(-3px); text-shadow: 3px 0 #fff; clip-path: none; }
+}
+.slam { animation: slam 0.38s cubic-bezier(0.2, 1.4, 0.3, 1) both; }
+@keyframes slam { from { transform: scale(1.6); filter: brightness(3) blur(3px); } to { transform: none; filter: none; } }
+.hex { transition: transform 0.12s, background-color 0.18s, filter 0.3s; }
+.hex[data-lit="0"] { background: #17120c !important; animation: none !important; }
+.hex[data-lit="1"][data-state="ok"] { animation: glow 3.6s ease-in-out infinite; }
+@keyframes glow { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.45) drop-shadow(0 0 6px var(--green)); } }
+.sec-side::after { content: ""; position: absolute; left: 0; top: -2px; height: 2px; width: 80px; background: var(--fg); animation: runner 3.2s ease-in-out infinite; }
+@keyframes runner { 0% { transform: translateX(0); } 50% { transform: translateX(calc(min(780px, 100vw - 32px) - 80px)); } 100% { transform: translateX(0); } }
+.ctl:hover::before, .ctl-ask::before, .item[data-status="open"]::before { animation: march 0.5s linear infinite; background-size: 22.63px 100%; }
+.ctl:active { filter: brightness(2); }
+.project { animation: none; }
+.project.pop { animation: pop 0.35s steps(5) both; }
+@keyframes pop { from { transform: translateX(-18px); filter: brightness(2.2); } to { transform: none; filter: none; } }
+.readout[data-tone="warn"] .readout-number, .readout[data-tone="accent"] .readout-number { animation: flicker 4s steps(1) infinite; }
+@keyframes flicker { 0%, 96%, 100% { opacity: 1; } 97% { opacity: 0.35; } 98% { opacity: 1; } 99% { opacity: 0.5; } }
+body { animation: drift 60s linear infinite; }
+@keyframes drift { to { background-position: 56px 97px; } }
+.ctl[data-kind="fix-quiet"] { background: #2b241b; color: var(--orange); }
+
+/* 顶栏 */
+.masthead { display: flex; flex-direction: column; gap: 0; margin-inline: calc(-1 * max(16px, env(safe-area-inset-left, 0px))); }
+.stripe { height: 12px; background: var(--hazard); }
+html[data-alert="on"] .stripe { background: var(--hazard-red); animation: march 0.8s linear infinite; background-size: 28.28px 100%; }
+@keyframes march { to { background-position: 28.28px 0; } }
+.mast-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 12px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--orange-dim); }
+h1 { margin: 0; font-family: var(--cond); font-weight: 700; font-size: 17px; letter-spacing: 0.22em; color: var(--orange); }
+h1 b { color: var(--fg); font-weight: 700; }
+.fresh { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-family: var(--cond); font-size: 15px; letter-spacing: 0.06em; }
+.live { width: 9px; height: 9px; background: var(--faint); flex: none; }
+.live[data-state="fresh"] { background: var(--green); box-shadow: 0 0 10px var(--green); animation: blink 1.6s steps(2, jump-none) infinite; }
+.live[data-state="stale"] { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+@keyframes blink { 50% { opacity: 0.25; } }
+.sync { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px max(16px, env(safe-area-inset-left, 0px)); font-family: var(--cond); font-size: 14px; letter-spacing: 0.08em; color: var(--muted); border-bottom: 1px solid var(--orange-dim); }
+.sync-bar { height: 8px; background: repeating-linear-gradient(90deg, rgba(255,122,26,0.16) 0 6px, transparent 6px 9px); position: relative; overflow: hidden; }
+.sync-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: repeating-linear-gradient(90deg, var(--orange) 0 6px, transparent 6px 9px); transition: width 1s linear; }
+.notice { padding: 12px 14px; font-size: 14px; background: #1a1200; color: var(--amber); border: 1px solid var(--amber); border-left-width: 6px; }
+.notice[data-kind="plain"] { background: var(--panel); color: var(--muted); border-color: var(--faint); border-left-color: var(--faint); }
+.banner { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 8px); z-index: 15; background: #021a08; border: 1px solid var(--green); border-left-width: 8px; color: var(--green); padding: 12px 16px; font-weight: 600; font-size: 14px; animation: drop 0.25s steps(4); }
+@keyframes drop { from { transform: translateY(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* 工卡：并在状态大卡片的最上面一条。左边头像，中间名字和权限，右边一段条形码；下面一条虚线和状态隔开。 */
+.badge { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 14px; padding-bottom: 16px; border-bottom: 1px dashed var(--orange-dim); }
+.badge-photo { position: relative; width: 78px; height: 92px; background: #17120c; overflow: hidden; flex: none; }
+.badge-photo img { width: 100%; height: 100%; object-fit: cover; display: block; filter: grayscale(1) contrast(1.15); }
+.badge-photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,122,26,0.12), transparent 40%), repeating-linear-gradient(0deg, rgba(0,0,0,0.3) 0 1px, transparent 1px 3px); pointer-events: none; }
+.badge-photo::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background:
+  linear-gradient(var(--orange), var(--orange)) left top / 16px 2px no-repeat, linear-gradient(var(--orange), var(--orange)) left top / 2px 16px no-repeat,
+  linear-gradient(var(--orange), var(--orange)) right top / 16px 2px no-repeat, linear-gradient(var(--orange), var(--orange)) right top / 2px 16px no-repeat,
+  linear-gradient(var(--orange), var(--orange)) left bottom / 16px 2px no-repeat, linear-gradient(var(--orange), var(--orange)) left bottom / 2px 16px no-repeat,
+  linear-gradient(var(--orange), var(--orange)) right bottom / 16px 2px no-repeat, linear-gradient(var(--orange), var(--orange)) right bottom / 2px 16px no-repeat; }
+.hero[data-tone="bad"] .badge-photo::before { filter: hue-rotate(-28deg) saturate(2.4); }
+.duty-log { display: grid; gap: 6px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid rgba(255,122,26,0.35); background: rgba(255,122,26,0.05); }
+.duty-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) auto; gap: 12px; align-items: baseline; font-size: 14.5px; }
+.duty-day { color: var(--muted); }
+.duty-total { color: var(--green); white-space: nowrap; }
+.badge-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.badge-role { font-family: var(--cond); font-size: 13px; letter-spacing: 0.2em; color: var(--orange); }
+.badge-name { font-family: var(--serif); font-weight: 900; font-size: 34px; line-height: 1.05; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.badge-line { font-family: var(--cond); font-size: 14.5px; letter-spacing: 0.08em; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.badge-line b { color: var(--green); font-weight: 700; }
+.badge-line i { width: 8px; height: 8px; background: var(--green); box-shadow: 0 0 8px var(--green); animation: blink 1.6s steps(2, jump-none) infinite; }
+.badge-code { width: 34px; height: 92px; background: repeating-linear-gradient(0deg, var(--fg) 0 2px, transparent 2px 3px, var(--fg) 3px 4px, transparent 4px 7px, var(--fg) 7px 10px, transparent 10px 12px, var(--fg) 12px 13px, transparent 13px 17px); opacity: 0.75; }
+@media (max-width: 380px) { .badge-code { display: none; } .badge { grid-template-columns: auto minmax(0, 1fr); } }
+
+/* 标题卡 + 蜂巢墙 */
+.hero { position: relative; border: 1px solid var(--orange); background: var(--panel); padding: 20px 18px 18px; display: flex; flex-direction: column; gap: 18px; }
+.hero::before, .hero::after { content: ""; position: absolute; width: 22px; height: 22px; border: 3px solid var(--orange); pointer-events: none; }
+.hero::before { top: -3px; left: -3px; border-right: 0; border-bottom: 0; }
+.hero::after { bottom: -3px; right: -3px; border-left: 0; border-top: 0; }
+.hero[data-tone="bad"] { border-color: var(--red); animation: alarm 1s steps(2, jump-none) infinite; }
+.hero[data-tone="bad"]::before, .hero[data-tone="bad"]::after { border-color: var(--red); }
+@keyframes alarm { 50% { box-shadow: 0 0 0 3px rgba(255,31,31,0.5), 0 0 60px rgba(255,31,31,0.35); } }
+.hero-tag { position: absolute; top: -11px; left: 22px; background: var(--black); padding: 0 10px; font-family: var(--cond); font-size: 14px; letter-spacing: 0.2em; color: var(--orange); }
+.hero[data-tone="bad"] .hero-tag { color: var(--red); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center; }
+.title-card { display: grid; grid-template-columns: auto auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: end; font-family: var(--serif); font-weight: 900; line-height: 0.95; color: var(--fg); }
+.tc-small { grid-column: 1 / 2; grid-row: 1; font-size: 26px; letter-spacing: -0.02em; transform: scaleX(0.82); transform-origin: left bottom; white-space: nowrap; }
+.tc-big { grid-column: 1 / 3; grid-row: 2; font-size: clamp(76px, 22vw, 124px); letter-spacing: -0.06em; transform: scaleX(0.86); transform-origin: left bottom; white-space: nowrap; margin-top: 4px; }
+.tc-count { grid-column: 3; grid-row: 2; font-family: var(--cond); font-weight: 700; font-size: clamp(64px, 18vw, 104px); line-height: 0.82; color: var(--red); justify-self: start; margin-left: -10px; }
+.hero[data-tone="bad"] .tc-big, .hero[data-tone="bad"] .tc-small { color: var(--red); text-shadow: 0 0 34px rgba(255,31,31,0.55); }
+.hero[data-tone="ok"] .tc-big { color: var(--fg); text-shadow: 0 0 40px rgba(61,255,122,0.28); }
+/* 没有任务异常、但有事等你处理：整套用黄色，不能写“正常”。 */
+.hero[data-tone="warn"] { --frame: var(--amber); }
+.hero[data-tone="warn"] .tc-big, .hero[data-tone="warn"] .tc-small, .hero[data-tone="warn"] .tc-count, .hero[data-tone="warn"] .tc-en { color: var(--amber); text-shadow: 0 0 30px rgba(255,194,26,0.4); }
+/* 不正常时列出原因：哪个任务、卡在哪；哪件事在等你。 */
+.why { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.why li { border-left: 4px solid var(--frame); background: rgba(0,0,0,0.45); }
+.why li[data-kind="waiting"] { border-left-color: var(--amber); }
+.why a { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; text-decoration: none; color: inherit; }
+.why b { font-size: 15px; line-height: 1.35; color: var(--fg); font-weight: 700; overflow-wrap: anywhere; }
+.why span { font-size: 13.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.tc-en { font-family: var(--cond); font-weight: 600; font-size: 15px; letter-spacing: 0.2em; color: var(--green); }
+.hero[data-tone="bad"] .tc-en { color: var(--red); animation: blink 0.9s steps(2, jump-none) infinite; }
+.tc-line { font-size: 14px; color: var(--muted); }
+.hero-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.wall { display: flex; flex-direction: column; align-items: flex-start; }
+.wall-row { display: flex; gap: 4px; margin-top: -8px; }
+.wall-row:first-child { margin-top: 0; }
+.wall-row:nth-child(even) { margin-left: 19px; }
+.hex { width: 34px; height: 38px; padding: 0; border: 0; background: var(--faint); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); transition: transform 0.12s; }
+.hex:hover { transform: scale(1.18); }
+.hex { font-family: "Barlow Condensed", sans-serif; font-weight: 700; font-size: 10px; line-height: 38px; letter-spacing: 0.04em; text-align: center; color: rgba(3, 16, 8, 0.82); font-variant-numeric: tabular-nums; }
+.hex[data-state="bad"] { color: rgba(20, 0, 0, 0.85); }
+.hex[data-state="unknown"], .hex[data-lit="0"] { color: rgba(255, 122, 26, 0.5); }
+.hex[data-state="ok"] { background: var(--green); }
+.hex[data-state="bad"] { background: var(--red); animation: blink 0.7s steps(2, jump-none) infinite; }
+/* 暂停的任务：橙色底加一道红斜杠，一眼能看出来；不再单独用一个读数显示“几个已暂停”。 */
+.hex[data-state="paused"] { background: linear-gradient(to top right, transparent calc(50% - 4px), #1a0000 calc(50% - 4px), #1a0000 calc(50% - 2.5px), var(--red) calc(50% - 2.5px), var(--red) calc(50% + 2.5px), #1a0000 calc(50% + 2.5px), #1a0000 calc(50% + 4px), transparent calc(50% + 4px)), var(--orange); color: rgba(20, 8, 0, 0.85); }
+.hex[data-state="unknown"] { background: #2b241b; }
+/* Claude 正在修：黄色，慢慢呼吸，不闪红。 */
+.hex[data-state="fixing"] { background: var(--amber); color: rgba(30, 20, 0, 0.85); animation: fixing-pulse 1.6s ease-in-out infinite; }
+@keyframes fixing-pulse { 0%, 100% { filter: brightness(0.85); } 50% { filter: brightness(1.3) drop-shadow(0 0 6px var(--amber)); } }
+.dots i[data-state="fixing"], .mark[data-state="fixing"] { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+.task[data-state="fixing"] .task-name, .project[data-state="fixing"] .project-sum { color: var(--amber); }
+.project[data-state="fixing"] { border-left-color: var(--amber); }
+.kinds { margin: 8px 0 0; font-family: var(--cond); font-size: 13px; letter-spacing: 0.08em; color: var(--muted); }
+.kinds b { color: var(--fg); font-weight: 700; margin-left: 3px; }
+.readouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border: 1px solid var(--orange-dim); }
+.readout { display: grid; grid-template-columns: 1fr; grid-template-rows: auto auto auto; align-content: start; row-gap: 2px; padding: 10px 12px; text-decoration: none; border-left: 1px solid var(--orange-dim); min-width: 0; position: relative; }
+.readout:first-child { border-left: 0; }
+.readout:hover { background: var(--panel-2); }
+.readout-code { font-family: var(--cond); font-size: 13px; letter-spacing: 0.14em; color: var(--faint); white-space: nowrap; line-height: 1.2; }
+.readout-number { font-family: var(--cond); font-weight: 700; font-size: 46px; line-height: 0.95; color: var(--faint); }
+.readout-label { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.readout[data-tone="warn"] .readout-number { color: var(--amber); text-shadow: 0 0 18px rgba(255,194,26,0.5); }
+.readout[data-tone="warn"] .readout-code { color: var(--amber); }
+.readout[data-tone="accent"] .readout-number { color: var(--cyan); text-shadow: 0 0 18px rgba(47,243,255,0.45); }
+.readout[data-tone="accent"] .readout-code { color: var(--cyan); }
+
+/* 分区标题：编号 + 明朝体标题 + 英文代号 */
+.block { display: flex; flex-direction: column; gap: 14px; scroll-margin-top: 16px; }
+.block-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: stretch; column-gap: 12px; row-gap: 0; }
+.sec-no { font-family: var(--cond); font-weight: 700; font-size: 38px; line-height: 1; color: #000; background: var(--orange); height: 44px; min-width: 50px; padding: 0 8px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
+h2 { margin: 0; font-family: var(--serif); font-weight: 900; font-size: 44px; line-height: 44px; height: 44px; letter-spacing: -0.04em; transform: scaleX(0.9); transform-origin: left center; white-space: nowrap; }
+.sec-side { grid-column: 1 / -1; position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; border-top: 2px solid var(--orange); margin-top: 6px; padding-top: 5px; }
+.sec-en { font-family: var(--cond); font-size: 13px; letter-spacing: 0.2em; color: var(--orange); }
+.block-sub { color: var(--muted); font-family: var(--cond); font-size: 15px; letter-spacing: 0.04em; text-align: right; }
+.subhead { font-family: var(--cond); font-size: 14px; font-weight: 600; color: var(--orange); letter-spacing: 0.18em; margin-top: 8px; display: flex; align-items: center; gap: 10px; }
+.subhead::after { content: ""; flex: 1; height: 1px; background: var(--orange-dim); }
+.chip { display: inline-flex; align-items: center; padding: 1px 8px; font-family: var(--cond); font-size: 14px; font-weight: 600; letter-spacing: 0.08em; white-space: nowrap; background: var(--faint); color: #000; }
+.chip[data-tone="bad"] { background: var(--red); color: #000; animation: blink 0.8s steps(2, jump-none) infinite; }
+.chip[data-tone="warn"] { background: var(--amber); color: #000; }
+
+/* 任务状态 */
+.projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-items: start; }
+.project { background: var(--panel); border: 1px solid var(--orange-dim); border-left: 6px solid var(--green); }
+.project[data-state="bad"] { border-color: var(--red); border-left-color: var(--red); box-shadow: 0 0 30px rgba(255,31,31,0.25); }
+.project[data-state="paused"] { border-left-color: var(--amber); }
+.project[data-state="withdrawn"] { border-left-color: var(--faint); }
+.project[data-state="withdrawn"] .project-name { color: var(--muted); }
+.fold-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 12px; border-top: 1px dashed var(--orange-dim); padding-top: 12px; margin-top: 0; }
+.project[open] { grid-column: 1 / -1; border-color: var(--orange); border-left-color: var(--orange); }
+.project[open][data-state="bad"] { border-color: var(--red); border-left-color: var(--red); }
+.project > summary { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 12px 14px; cursor: pointer; }
+.project > summary::-webkit-details-marker { display: none; }
+.project > summary:hover { background: var(--panel-2); }
+.project-text { display: flex; flex-direction: column; min-width: 0; }
+.project-name { font-weight: 700; font-size: 16px; }
+.project-sum { color: var(--muted); font-family: var(--cond); font-size: 15px; letter-spacing: 0.04em; }
+.project[data-state="bad"] .project-sum { color: var(--red); font-weight: 600; }
+.dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 7px; }
+.dots i { width: 18px; height: 6px; background: #2b241b; }
+.dots i[data-state="ok"] { background: var(--green); }
+.dots i[data-state="bad"] { background: var(--red); animation: blink 0.7s steps(2, jump-none) infinite; }
+.dots i[data-state="paused"] { background: var(--amber); }
+.caret { font-family: var(--cond); font-size: 13px; letter-spacing: 0.14em; color: var(--orange); border: 1px solid var(--orange-dim); padding: 2px 8px; }
+.caret::before { content: "展开"; font-family: var(--text); letter-spacing: 0; }
+.project[open] > summary .caret::before { content: "收起"; }
+.goal { color: var(--muted); font-size: 13px; padding: 0 14px 10px; }
+.tasks { list-style: none; margin: 0; padding: 0 14px 6px; }
+.task { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 12px; padding: 12px 0; border-top: 1px dashed var(--orange-dim); align-items: start; }
+.mark { width: 10px; height: 10px; flex: none; display: inline-block; background: #2b241b; margin-top: 7px; }
+.mark[data-state="ok"] { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.mark[data-state="bad"] { background: var(--red); box-shadow: 0 0 10px var(--red); animation: blink 0.7s steps(2, jump-none) infinite; }
+.mark[data-state="paused"] { background: var(--amber); }
+.task-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.task-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.task-name { font-weight: 700; }
+.task[data-state="bad"] .task-name { color: var(--red); }
+.task[data-state="paused"] .task-name { color: var(--amber); }
+.meta { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.detail { font-size: 13px; overflow-wrap: anywhere; color: #d9cdbb; }
+
+/* 任务上的按钮：切角的硬朗按键，左边一段警戒斜纹 */
+.controls { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.control-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.ctl { position: relative; min-height: 42px; padding: 0 18px 0 30px; border: 0; background: var(--orange); color: #000; font-weight: 800; font-size: 14.5px; letter-spacing: 0.12em; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); transition: filter 0.12s, transform 0.12s; }
+.ctl::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 18px; background: repeating-linear-gradient(-45deg, #000 0 4px, transparent 4px 8px); opacity: 0.55; }
+.ctl:hover { filter: brightness(1.2); transform: translateY(-1px); }
+.ctl:active { transform: translateY(1px); }
+.ctl[data-kind="pause"] { background: var(--amber); }
+.ctl[data-kind="start"] { background: var(--green); }
+.ctl[data-kind="quiet"] { background: #2b241b; color: var(--fg); }
+.ctl[data-kind="fix"] { background: var(--red); color: #000; padding-right: 22px; animation: alarm-btn 1.2s steps(2, jump-none) infinite; }
+@keyframes alarm-btn { 50% { filter: brightness(1.35); } }
+.ctl[data-primary] { background: var(--red); color: #000; }
+.ctl:disabled { background: #2b241b; color: var(--faint); cursor: default; filter: none; transform: none; }
+.ctl-ask { border: 1px solid var(--red); background: #140303; padding: 0; display: flex; flex-direction: column; font-size: 14px; }
+.ctl-ask::before { content: "CONFIRM · 请确认"; display: block; background: var(--hazard-red); color: #fff; font-family: var(--cond); font-weight: 700; letter-spacing: 0.2em; font-size: 14px; padding: 3px 12px; text-shadow: 0 0 4px #000, 0 0 4px #000; }
+.ctl-ask > * { margin: 10px 12px 0; }
+/* 进行中面板：提交了“叫 Claude 来修”等操作、还没办完时显示。 */
+.op { border: 1px solid var(--orange); background: #0b0703; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.op::before { content: attr(data-head); display: block; background: var(--hazard); background-size: 28.28px 100%; animation: march 0.6s linear infinite; color: #fff; font-family: var(--cond); font-weight: 700; letter-spacing: 0.2em; font-size: 14px; padding: 3px 12px; text-shadow: 0 0 4px #000, 0 0 4px #000, 0 0 6px #000; }
+.op::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 40%; background: linear-gradient(180deg, transparent, rgba(255,122,26,0.10), transparent); animation: op-sweep 2.4s linear infinite; pointer-events: none; }
+@keyframes op-sweep { from { transform: translateY(-100%); } to { transform: translateY(350%); } }
+.op-body { display: flex; align-items: center; gap: 14px; padding: 12px 12px 6px; }
+.op-dial { width: 72px; height: 72px; flex: none; }
+.op-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.op-ring { fill: none; stroke: var(--orange); transform-origin: 50px 50px; }
+.op-ring-a { stroke-width: 2; stroke-dasharray: 3 6; animation: op-spin 9s linear infinite; }
+.op-ring-b { stroke-width: 5; stroke-dasharray: 40 14 8 14; animation: op-spin 2.6s linear infinite reverse; }
+.op-ring-c { stroke-width: 1.5; stroke-dasharray: 60 91; animation: op-spin 1.3s linear infinite; }
+.op-hex { fill: rgba(255,122,26,0.14); stroke: var(--orange); stroke-width: 1.5; transform-origin: 50px 50px; animation: op-pulse 1.3s ease-in-out infinite; }
+.op-cross { stroke: var(--orange); stroke-width: 1.5; fill: none; }
+.op-dot { fill: var(--orange); animation: blink 0.7s steps(2, jump-none) infinite; }
+@keyframes op-spin { to { transform: rotate(360deg); } }
+@keyframes op-pulse { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(1.08); } }
+.op-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.op-word { font-family: var(--serif); font-weight: 900; font-size: clamp(21px, 5.8vw, 34px); line-height: 1.05; letter-spacing: -0.03em; color: var(--orange); white-space: nowrap; transform: scaleX(0.9); transform-origin: left; }
+.op-en { font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.2em; color: var(--orange); }
+.op-time { font-size: 14px; color: var(--dim); }
+.op-steps { display: flex; gap: 4px; padding: 6px 12px 0; }
+.op-step { flex: 1; font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.06em; text-align: center; padding: 4px 2px; border: 1px solid var(--orange-dim); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.op-step[data-at="past"] { background: var(--orange); border-color: var(--orange); color: #140a02; }
+.op-step[data-at="now"] { border-color: var(--orange); color: var(--orange); animation: blink 0.9s steps(2, jump-none) infinite; }
+.op-wave { display: flex; align-items: flex-end; gap: 3px; height: 26px; padding: 10px 12px 12px; }
+.op-wave i { flex: 1; background: var(--orange); height: 100%; transform-origin: bottom; animation: op-bar 1.1s ease-in-out infinite; opacity: 0.85; }
+@keyframes op-bar { 0%, 100% { transform: scaleY(0.15); } 50% { transform: scaleY(1); } }
+.op-note { padding: 0 12px 12px; font-size: 14px; color: var(--dim); }
+.op[data-kind="fix"] .op-ring-b { stroke: var(--red); }
+.ctl-ask > *:last-child { margin-bottom: 12px; }
+.ctl-result { font-family: var(--cond); font-size: 15.5px; letter-spacing: 0.04em; padding: 6px 10px; background: var(--panel-2); border-left: 4px solid var(--faint); color: var(--muted); overflow-wrap: anywhere; }
+.ctl-result[data-tone="ok"] { color: var(--green); border-left-color: var(--green); }
+.ctl-result[data-tone="bad"] { color: var(--red); border-left-color: var(--red); }
+.ctl-result[data-tone="warn"] { color: var(--amber); border-left-color: var(--amber); }
+.ctl-result[data-tone="accent"] { color: var(--cyan); border-left-color: var(--cyan); animation: blink 1.2s steps(2, jump-none) infinite; }
+.refix { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.refix-note { resize: vertical; min-height: 72px; line-height: 1.5; }
+.refix-said { color: var(--muted); }
+
+/* 等你处理 */
+.items { display: flex; flex-direction: column; gap: 14px; }
+/* 挂在任务下面的等你处理 */
+.task-waiting { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.task-waiting:empty { display: none; }
+.project > .task-waiting { margin: 4px 14px 10px; }
+/* 第 02 栏：今天的记录，一条竖线串起来，新的在上。 */
+.log { list-style: none; margin: 0; padding: 4px 0 4px 0; position: relative; border: 1px solid var(--orange-dim); background: var(--panel); }
+.log::before { content: ""; position: absolute; left: 76px; top: 0; bottom: 0; width: 1px; background: var(--orange-dim); }
+.log-row { display: grid; grid-template-columns: 64px 24px minmax(0, 1fr); align-items: start; padding: 9px 12px 9px 0; border-bottom: 1px dashed rgba(255,122,26,0.22); position: relative; }
+.log-row:last-child { border-bottom: 0; }
+.log-time { font-family: var(--cond); font-weight: 700; font-size: 18px; letter-spacing: 0.04em; color: var(--orange); text-align: right; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.log-dot { width: 10px; height: 10px; margin: 6px auto 0; background: var(--orange); position: relative; z-index: 1; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.log-row[data-tone="ok"] .log-dot { background: var(--green); }
+.log-row[data-tone="bad"] .log-dot { background: var(--red); animation: blink 0.7s steps(2, jump-none) infinite; }
+.log-row[data-tone="warn"] .log-dot { background: var(--amber); }
+.log-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.log-task { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.14em; color: var(--dim); text-transform: uppercase; }
+.log-title { font-size: 15px; line-height: 1.4; color: var(--fg); overflow-wrap: anywhere; }
+.log-row[data-tone="bad"] .log-title { color: var(--red); }
+.log-detail { font-size: 13px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; }
+.log-more { margin-top: 8px; }
+/* 第 03 栏：每小时回顾。上面一块是当天所有小时的待办合在一起；下面每个小时一张可展开的小卡，新的在上。 */
+.recap-todos { border: 1px solid var(--orange); background: var(--panel); margin-bottom: 12px; }
+.recap-todos-head { list-style: none; cursor: pointer; }
+.recap-todos-head::-webkit-details-marker { display: none; }
+.recap-todos-head .num { margin-left: auto; }
+.recap-todos-head .caret { color: #000; border-color: rgba(0,0,0,0.55); }
+.recap-todos[open] .recap-todos-head .caret::before { content: "收起"; }
+.recap-todos-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--orange); color: #000; font-family: var(--cond); font-weight: 700; font-size: 15px; letter-spacing: 0.16em; padding: 4px 12px; }
+.todo-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 4px 8px; padding: 9px 12px; border-top: 1px dashed rgba(255,122,26,0.25); }
+.todo-row:first-of-type { border-top: 0; }
+.todo-row::before { content: ""; width: 12px; height: 12px; margin-top: 5px; border: 2px solid var(--orange); box-sizing: border-box; }
+.todo-row[data-done]::before { background: var(--orange); box-shadow: inset 0 0 0 2px #000; }
+.todo-row[data-done] .todo-what { text-decoration: line-through; color: var(--muted); }
+.todo-what { font-size: 15px; line-height: 1.4; color: var(--fg); overflow-wrap: anywhere; }
+.todo-meta { grid-column: 2; font-family: var(--cond); font-size: 14px; letter-spacing: 0.06em; color: var(--muted); }
+.todo-meta b { color: var(--orange); font-weight: 700; }
+.recap-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.recap-line { display: block; font-size: 17px; line-height: 1.5; color: var(--fg); margin: 4px 0; white-space: normal; }
+.recap-summary { margin: 0; font-size: 15px; line-height: 1.55; color: var(--fg); }
+.recap-label { font-family: var(--cond); font-weight: 700; font-size: 13px; letter-spacing: 0.18em; color: var(--orange); }
+.recap-notes { margin: 0; padding-left: 18px; font-size: 14.5px; line-height: 1.5; color: var(--fg); }
+.fold-all { margin-left: 10px; font-family: var(--cond); font-size: 13px; letter-spacing: 0.14em; color: var(--orange); background: transparent; border: 1px solid var(--orange-dim); padding: 2px 10px; cursor: pointer; }
+.fold-all:hover { border-color: var(--orange); }
+.recap-day .project-name { font-family: var(--cond); letter-spacing: 0.06em; }
+/* 会议纪要：单独一栏，一场会一块，橙底黑字的头写日期和时间。 */
+.meetings { display: flex; flex-direction: column; gap: 10px; }
+.meeting { border: 2px solid var(--orange); background: var(--panel); }
+.meeting > summary { list-style: none; cursor: pointer; }
+.meeting > summary::-webkit-details-marker { display: none; }
+.meeting-bar { display: flex; align-items: center; gap: 12px; background: var(--orange); color: #000; font-family: var(--cond); font-weight: 700; font-size: 15px; letter-spacing: 0.12em; padding: 4px 12px; }
+.meeting-bar i { flex: 1; height: 10px; background: repeating-linear-gradient(-45deg, #000 0 5px, transparent 5px 10px); opacity: 0.75; }
+.meeting-bar .caret { color: #000; border-color: rgba(0,0,0,0.55); letter-spacing: 0; }
+.meeting[open] .caret::before { content: "收起"; }
+.meeting-head { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; }
+.meeting-title { font-size: 20px; line-height: 1.35; font-weight: 700; color: var(--fg); }
+.meeting-body { display: flex; flex-direction: column; gap: 8px; margin: 0 14px; padding: 12px 0 16px; border-top: 1px dashed rgba(255,122,26,0.4); overflow-wrap: anywhere; }
+.meeting-body .recap-label:not(:first-child) { margin-top: 10px; }
+.meeting-topic { font-size: 15.5px; font-weight: 700; color: var(--fg); }
+.meeting-body small { display: block; font-size: 13px; color: var(--muted); }
+.recap-quiet { padding: 7px 14px; font-family: var(--cond); font-size: 15px; letter-spacing: 0.06em; color: var(--muted); border: 1px dashed var(--faint); grid-column: 1 / -1; }
+.log-wrap { padding: 0 12px 12px; }
+.log-wrap .log { border-color: rgba(255,122,26,0.3); }
+@keyframes flash { 0%, 60% { box-shadow: 0 0 0 2px var(--amber), 0 0 18px var(--amber); } 100% { box-shadow: none; } }
+.flash { animation: flash 2.4s ease-out; }
+.item { position: relative; background: var(--panel); border: 1px solid var(--orange-dim); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.item[data-status="open"] { border-color: var(--amber); }
+.item[data-status="open"]::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px; background: repeating-linear-gradient(-45deg, var(--amber) 0 8px, #000 8px 16px); }
+.item[data-status="open"] { padding-top: 22px; }
+.item[data-status="progress"] { border-color: var(--cyan); }
+.item-head { display: flex; flex-direction: column; gap: 6px; }
+.item-title { margin: 0; font-weight: 800; font-size: 18px; line-height: 1.35; text-wrap: balance; }
+.item-detail { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.item-foot { color: var(--faint); font-family: var(--cond); font-size: 14px; letter-spacing: 0.04em; }
+.choices { display: flex; flex-direction: column; gap: 8px; }
+.choice { text-align: left; background: var(--panel-2); border: 1px solid var(--orange-dim); border-left: 6px solid var(--orange); padding: 12px 14px; min-height: 48px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; font-weight: 600; transition: background 0.12s, transform 0.12s; }
+.choice::after { content: "▶"; color: var(--orange); font-size: 12px; }
+.choice:hover { background: var(--orange); color: #000; transform: translateX(4px); }
+.choice:hover::after { color: #000; }
+.choice:disabled { opacity: 0.5; cursor: default; }
+.confirm { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--red); background: #140303; padding: 12px; }
+.confirm-pick { font-weight: 700; }
+.confirm-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.act { min-height: 44px; padding: 0 20px; border: 0; background: #2b241b; color: var(--fg); font-weight: 800; letter-spacing: 0.1em; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
+.act[data-primary] { background: var(--red); color: #000; flex: 1 1 auto; }
+.act:hover { filter: brightness(1.2); }
+.act:disabled { opacity: 0.6; cursor: default; }
+.note { font: inherit; color: var(--fg); background: #000; border: 1px solid var(--orange-dim); padding: 11px 12px; width: 100%; box-sizing: border-box; border-radius: 0; }
+.note::placeholder { color: var(--faint); }
+.note:focus { border-color: var(--orange); outline: none; }
+
+/* 进度线：四个六边形站点，中间用线连起来 */
+.track { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--faint); text-align: center; }
+.stop::before { content: ""; position: absolute; top: 15px; right: 50%; width: 100%; height: 4px; background: repeating-linear-gradient(90deg, #2b241b 0 6px, transparent 6px 9px); }
+.stop:first-child::before { display: none; }
+.stop-dot { position: relative; z-index: 1; width: 30px; height: 34px; background: #2b241b; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.stop-no { font-family: var(--cond); font-size: 13px; letter-spacing: 0.14em; margin-top: 4px; }
+.stop-name { font-size: 13px; font-weight: 600; }
+.stop[data-step="done"] { color: var(--green); }
+.stop[data-step="done"]::before { background: var(--green); }
+.stop[data-step="done"] .stop-dot { background: var(--green) no-repeat center / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.3 6.4l2.5 2.4 4.9-5.4' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='square'/%3E%3C/svg%3E"); }
+.stop[data-step="now"] { color: var(--orange); }
+.stop[data-step="now"]::before { background: repeating-linear-gradient(90deg, var(--orange) 0 6px, transparent 6px 9px); background-size: 18px 100%; animation: feed 0.5s linear infinite; }
+@keyframes feed { to { background-position: 18px 0; } }
+.stop[data-step="now"] .stop-dot { background: var(--orange); animation: blink 0.8s steps(2, jump-none) infinite; }
+.status-line { background: var(--panel-2); border-left: 4px solid var(--orange); padding: 10px 12px; font-size: 14px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.status-line strong { font-weight: 700; }
+.status-line span { color: var(--muted); font-size: 13px; }
+.item[data-status="withdrawn"] .item-title { color: var(--muted); }
+.item[data-status="done"], .item[data-status="withdrawn"] { border-color: var(--faint); }
+
+/* 机械框：大卡片的外框是一整块切角的金属框。上下各一条带代号、斜纹和指示灯的导轨，
+   左右两侧是刻度条，四角有铆钉，框外左右各伸出一段卡榫。颜色跟状态走：平时橙色，警报变红。 */
+.hero { --frame: var(--orange); border: 0; background: none; padding: 0; display: block; filter: drop-shadow(0 0 0 transparent); }
+.hero[data-tone="bad"] { --frame: var(--red); border: 0; animation: alarm-frame 1s steps(2, jump-none) infinite; }
+@keyframes alarm-frame { 50% { filter: drop-shadow(0 0 16px rgba(255, 31, 31, 0.9)); } }
+.hero::before, .hero::after { content: ""; position: absolute; width: 8px; height: 72px; background: var(--frame); border: 0; top: 96px; bottom: auto; }
+.hero::before { left: -8px; right: auto; clip-path: polygon(0 8px, 100% 0, 100% 100%, 0 calc(100% - 8px)); }
+.hero::after { right: -8px; left: auto; top: auto; bottom: 96px; clip-path: polygon(0 0, 100% 8px, 100% calc(100% - 8px), 0 100%); }
+.frame { background: var(--frame); padding: 3px; clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px)); }
+.hero-in { position: relative; background: var(--panel); clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 24px 100%, 0 calc(100% - 24px)); }
+.hero-in::before, .hero-in::after { content: ""; position: absolute; top: 34px; bottom: 34px; width: 7px; background: repeating-linear-gradient(0deg, var(--frame) 0 2px, transparent 2px 9px); opacity: 0.7; pointer-events: none; }
+.hero-in::before { left: 5px; }
+.hero-in::after { right: 5px; }
+.rail { display: flex; align-items: stretch; height: 26px; background: #000; font-family: var(--cond); font-weight: 700; font-size: 14px; letter-spacing: 0.2em; }
+.rail-top { border-bottom: 3px solid var(--frame); padding-right: 50px; }
+/* 主卡顶部这一长条就是同步率：左标签、中间两条曲线、右边百分比和刷新倒计时。
+   同步率随着离下次刷新越来越近，从 90% 涨到 100%，两条曲线逐渐合成一条；新数据一到回到 90%。 */
+.rail-top { height: 34px; align-items: center; gap: 10px; }
+.rail-top .rail-tag { align-self: stretch; }
+.dr-en { opacity: 0.75; }
+.dr-canvas { flex: 1 1 0; min-width: 0; height: 100%; display: block; }
+.dr-rate { flex: none; font-size: 20px; line-height: 1; letter-spacing: 0; color: var(--green); }
+.dr-count { flex: none; color: var(--frame); white-space: nowrap; letter-spacing: 0.08em; }
+.dr-count em { font-style: normal; }
+.dr-count i { font-style: normal; color: var(--fg); letter-spacing: 0.04em; }
+.dr-short { display: none; }
+@media (max-width: 560px) { .dr-en, .dr-long { display: none; } .dr-short { display: inline; } .rail-top { gap: 6px; padding-right: 34px; } .dr-rate { font-size: 17px; } }
+.rail-bottom { border-top: 3px solid var(--frame); padding-left: 50px; padding-right: 24px; }
+.rail-tag { background: var(--frame); color: #000; padding: 0 12px 0 26px; display: flex; align-items: center; white-space: nowrap; clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%); padding-right: 22px; }
+.rail-hazard { flex: 1; min-width: 20px; background: repeating-linear-gradient(-45deg, var(--frame) 0 6px, #000 6px 12px); background-size: 16.97px 100%; animation: march 1.6s linear infinite; margin: 6px 8px; }
+.rail-ticks { flex: 1; min-width: 20px; margin: 9px 8px; background: repeating-linear-gradient(90deg, var(--frame) 0 2px, transparent 2px 8px); }
+.rail-code { color: var(--frame); display: flex; align-items: center; white-space: nowrap; padding: 0 6px; }
+.rail-lamp { width: 10px; height: 10px; align-self: center; background: var(--green); box-shadow: 0 0 10px var(--green); animation: blink 1.6s steps(2, jump-none) infinite; }
+.hero[data-tone="bad"] .rail-lamp { background: var(--red); box-shadow: 0 0 12px var(--red); animation-duration: 0.5s; }
+.hero-body { display: flex; flex-direction: column; gap: 18px; padding: 18px 22px 18px; }
+.bolt { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--frame); box-shadow: 0 0 0 2px #000; z-index: 2; }
+.hero-tag { display: none; }
+@media (max-width: 380px) { .hero-body { padding: 16px 18px; } }
+
+/* 装甲表面：像机体外壳一样的细节。
+   刻线把面板分成几块装甲板（带 45 度折角），圆形检修口带刻度环和十字螺丝，四周是一字槽螺丝，
+   上面贴着模型水贴那样的小标记：警示标、编号、序列号、箭头、色块、引线。全是装饰，压在内容下面，不挡字。 */
+.hero-in { background: linear-gradient(158deg, #171514 0%, #0b0a0a 38%, #121110 72%, #0a0909 100%); }
+.plate { position: absolute; inset: 29px 0 29px 0; pointer-events: none; overflow: hidden; z-index: 0; }
+.hero-body, .rail { position: relative; z-index: 1; }
+.plate-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plate-lines path { fill: none; stroke: rgba(255, 255, 255, 0.2); stroke-width: 1; vector-effect: non-scaling-stroke; filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.95)); }
+.plate-fill { fill: rgba(255, 255, 255, 0.028); stroke: none; }
+.plate-fill.alt { fill: rgba(255, 122, 26, 0.035); }
+.hero[data-tone="bad"] .plate-fill.alt { fill: rgba(255, 31, 31, 0.06); }
+.screw { position: absolute; width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #5a5148, #1c1815 70%); box-shadow: 0 0 0 1px rgba(255,255,255,0.22), 0 1px 0 2px rgba(0,0,0,0.8); }
+.screw::after { content: ""; position: absolute; left: 2px; right: 2px; top: 5px; height: 1px; background: #000; transform: rotate(-32deg); box-shadow: 0 0 0 0.5px rgba(255,255,255,0.12); }
+.hatch { position: absolute; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22); box-shadow: 0 1px 0 rgba(0,0,0,0.9), inset 0 0 0 5px rgba(255,255,255,0.03), inset 0 0 0 6px rgba(255,255,255,0.16); }
+.hatch::before { content: ""; position: absolute; inset: -9px; border-radius: 50%; background: repeating-conic-gradient(var(--frame) 0 1.2deg, transparent 1.2deg 10deg); -webkit-mask: radial-gradient(circle, transparent calc(100% - 26px), #000 calc(100% - 25px), #000 calc(100% - 20px), transparent calc(100% - 19px)); mask: radial-gradient(circle, transparent 62%, #000 63%, #000 68%, transparent 69%); opacity: 0.55; animation: spin 50s linear infinite; }
+.hatch::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(255,255,255,0.2), rgba(255,255,255,0.2)) center / 1px 100% no-repeat, linear-gradient(rgba(255,255,255,0.2), rgba(255,255,255,0.2)) center / 100% 1px no-repeat; border-radius: 50%; -webkit-mask: radial-gradient(circle, transparent 0 26%, #000 27%); mask: radial-gradient(circle, transparent 0 26%, #000 27%); }
+.hatch b { position: absolute; left: 50%; top: 50%; width: 26%; height: 26%; transform: translate(-50%, -50%); border-radius: 50%; border: 1px solid rgba(255,255,255,0.3); background: radial-gradient(circle at 35% 30%, #4a433c, #151210 75%); }
+.hatch b::after { content: ""; position: absolute; inset: 44% 16%; background: #000; transform: rotate(40deg); }
+.hatch-a { width: 118px; height: 118px; right: -30px; top: 37%; }
+.hatch-b { width: 64px; height: 64px; left: -26px; top: 58%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.decal { position: absolute; font-family: var(--cond); font-weight: 700; letter-spacing: 0.12em; color: rgba(255,255,255,0.5); font-size: 10px; line-height: 1.15; white-space: nowrap; text-align: left; }
+.decal small { display: block; font-size: 7.5px; font-weight: 500; letter-spacing: 0.1em; color: rgba(255,255,255,0.34); }
+.decal-caution { color: var(--frame); border: 1px solid var(--frame); padding: 2px 5px 1px; font-size: 9.5px; background: rgba(0,0,0,0.5); }
+/* 警示标放在工卡那一行右上、条形码左边的空处：原来在右侧中部，会被蜂巢盖住一半。窄屏那一行没有空位，不显示。 */
+@media (max-width: 620px) { .decal-caution { display: none; } }
+.decal-caution small { color: var(--frame); opacity: 0.75; font-family: var(--text); letter-spacing: 0; font-size: 8px; }
+.decal-serial { text-align: right; border-right: 2px solid rgba(255,255,255,0.4); padding-right: 6px; }
+.decal-arrows { color: var(--frame); font-size: 11px; letter-spacing: 0.2em; opacity: 0.85; }
+.decal-no { font-size: 54px; line-height: 1; letter-spacing: -0.02em; color: rgba(255,255,255,0.06); -webkit-text-stroke: 1px rgba(255,255,255,0.16); }
+.decal-step { border: 1px solid rgba(255,255,255,0.4); padding: 1px 5px 0; font-size: 8.5px; }
+.decal-blocks { display: flex; gap: 3px; }
+.decal-blocks i { width: 12px; height: 5px; background: var(--frame); opacity: 0.85; }
+.decal-blocks i:nth-child(2n) { background: rgba(255,255,255,0.5); width: 5px; }
+.leader { position: absolute; width: 74px; height: 16px; border-bottom: 1px solid rgba(255,255,255,0.4); border-left: 1px solid rgba(255,255,255,0.4); transform: skewX(-38deg); }
+.leader::before, .leader::after { content: ""; position: absolute; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.6); background: #000; }
+.leader::before { left: -3px; top: -4px; }
+.leader::after { right: -3px; bottom: -3px; background: var(--frame); border-color: var(--frame); }
+/* 其他面板也带上螺丝：四个角各一颗 */
+.project, .item { background-image: radial-gradient(circle at 9px 9px, rgba(255,255,255,0.3) 0 1.6px, rgba(0,0,0,0.9) 1.8px 3.4px, transparent 3.6px), radial-gradient(circle at calc(100% - 9px) calc(100% - 9px), rgba(255,255,255,0.3) 0 1.6px, rgba(0,0,0,0.9) 1.8px 3.4px, transparent 3.6px); background-color: var(--panel); background-repeat: no-repeat; }
+.readouts { background: #070606; }
+.title-card, .badge, .tc-en, .tc-line, .wall { position: relative; }
+@media (max-width: 420px) { .decal-serial { display: none; } .hatch-a { width: 96px; height: 96px; right: -34px; } .decal-no { font-size: 44px; } }
+
+footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orange-dim); padding-top: 12px; }
+.rise { animation: rise 0.4s steps(6) both; }
+@keyframes rise { from { transform: translateY(14px); } to { transform: none; } }
+@media (max-width: 560px) { .hero-grid { grid-template-columns: 1fr; } .readout-number { font-size: 40px; } }
+@media (max-width: 350px) { h2 { font-size: 36px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="boot" id="boot" aria-hidden="true">
+  <div class="boot-inner">
+    <div class="plug-head"><span>TaskDeck · 自动任务</span><span class="plug-code">TD-01 / PLUG INSERTION</span></div>
+    <div class="plug-main" id="plug-main" data-step="0">
+    <div class="plug-sync"><canvas id="plug-wave"></canvas><span class="plug-sync-label">同步率 SYNC RATE</span><b id="plug-rate">000.0%</b>
+      <div class="plug-status"><b id="plug-word">插入中</b><span id="plug-en">INSERTING</span></div>
+    </div>
+    <div class="plug-stage" id="plug-stage" data-step="0">
+      <svg class="plug-svg" viewBox="0 0 320 330" role="presentation" aria-hidden="true">
+        <defs>
+          <linearGradient id="plug-body" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#6f6a5f"/><stop offset="0.28" stop-color="#f1ece0"/><stop offset="0.6" stop-color="#cfc9bb"/><stop offset="1" stop-color="#57524a"/>
+          </linearGradient>
+          <linearGradient id="plug-band" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#8a3d06"/><stop offset="0.3" stop-color="#ff8a2a"/><stop offset="1" stop-color="#7a3404"/>
+          </linearGradient>
+          <clipPath id="plug-clip"><rect x="0" y="0" width="320" height="330"/></clipPath>
+        </defs>
+        <!-- 导轨 -->
+        <g class="plug-rails">
+          <line x1="128" y1="0" x2="128" y2="196"/><line x1="192" y1="0" x2="192" y2="196"/>
+          <path d="M120 40h8M120 80h8M120 120h8M120 160h8M192 40h8M192 80h8M192 120h8M192 160h8"/>
+        </g>
+        <!-- 机体接口（剖面） -->
+        <g class="plug-dock">
+          <path class="dock-armor" d="M22 318V236l22-24h70v-16h92v16h70l22 24v82z"/>
+          <path class="dock-lines" d="M22 262h76l14 14M298 262h-76l-14 14M60 212v24M260 212v24M44 300h54M222 300h54"/>
+          <rect class="dock-shaft" x="132" y="196" width="56" height="116"/>
+          <path class="dock-depth" d="M132 226h-8M132 256h-8M132 286h-8M188 226h8M188 256h8M188 286h8"/>
+          <circle class="dock-bolt" cx="40" cy="246" r="3.5"/><circle class="dock-bolt" cx="280" cy="246" r="3.5"/>
+          <circle class="dock-bolt" cx="40" cy="306" r="3.5"/><circle class="dock-bolt" cx="280" cy="306" r="3.5"/>
+          <text class="dock-text" x="34" y="288">UNIT 01</text><text class="dock-text" x="246" y="288">PORT A</text>
+        </g>
+        <!-- 操作舱 -->
+        <g clip-path="url(#plug-clip)">
+          <g class="plug-capsule">
+            <rect x="136" y="10" width="48" height="196" rx="24" fill="url(#plug-body)"/>
+            <rect x="136" y="46" width="48" height="12" fill="url(#plug-band)"/>
+            <rect x="136" y="150" width="48" height="26" fill="url(#plug-band)"/>
+            <rect x="136" y="182" width="48" height="3" fill="#b3120c"/>
+            <rect x="150" y="70" width="20" height="56" rx="10" fill="#0b0a09" stroke="#3a352e"/>
+            <rect class="plug-window" x="154" y="76" width="12" height="44" rx="6"/>
+            <path d="M136 34h48M136 140h48" stroke="#4a453d" stroke-width="1" fill="none"/>
+            <text x="160" y="169" text-anchor="middle" font-family="Barlow Condensed, sans-serif" font-weight="700" font-size="15" fill="#140a02" letter-spacing="1">01</text>
+          </g>
+        </g>
+        <!-- 锁栓 -->
+        <rect class="plug-clamp plug-clamp-l" x="96" y="200" width="30" height="12"/>
+        <rect class="plug-clamp plug-clamp-r" x="194" y="200" width="30" height="12"/>
+        <!-- 深度尺 -->
+        <g class="plug-gauge">
+          <line x1="304" y1="14" x2="304" y2="312"/>
+          <path d="M298 14h6M300 51h4M298 88h6M300 125h4M298 162h6M300 199h4M298 236h6M300 273h4M298 312h6"/>
+          <path class="plug-marker" d="M296 0l-9-6v12z"/>
+        </g>
+      </svg>
+      <div class="plug-3d" id="plug-3d"></div>
+      <div class="plug-cam"><i></i><span id="plug-cam">CAM 01 · TRACK</span></div>
+    </div>
+    </div>
+    <div id="boot-lines"></div>
+  </div>
+</div>
+<div class="page">
+  <header class="masthead">
+    <div class="stripe"></div>
+    <div class="mast-row">
+      <h1><b>TaskDeck</b> · 自动任务工作台</h1>
+      <p class="fresh num"><i class="live" id="live"></i><span id="fresh">正在读取这台电脑上报的状态…</span></p>
+    </div>
+    <div class="ticker" aria-hidden="true"><div class="ticker-run" id="ticker"><span>TASKDECK AUTOMATION TERMINAL</span><span>正在读取本机任务</span><span>TASKDECK AUTOMATION TERMINAL</span><span>正在读取本机任务</span></div></div>
+    <div class="sync" id="sync" hidden>
+      <span class="num" id="sync-now"></span>
+      <div class="sync-bar"><div class="sync-fill" id="sync-fill"></div></div>
+      <span class="num" id="sync-next"></span>
+    </div>
+  </header>
+
+  <div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
+  <div class="notice" id="stale" hidden></div>
+
+  <section class="hero" id="hero" hidden aria-live="polite">
+    <div class="frame"><div class="hero-in">
+    <div class="plate" aria-hidden="true">
+      <svg class="plate-lines" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <polygon class="plate-fill" points="0,0 100,0 100,20 63,20 59,23.5 0,23.5"/>
+        <polygon class="plate-fill alt" points="0,74 31,74 35,70.5 100,70.5 100,100 0,100"/>
+        <path d="M0,23.5 L59,23.5 L63,20 L100,20"/>
+        <path d="M0,74 L31,74 L35,70.5 L100,70.5"/>
+        <path d="M76,20 L76,47 L80,50 L100,50"/>
+        <path d="M0,50 L9,50 L12,53 L12,74"/>
+        <path d="M52,74 L52,100"/>
+        <path d="M84,76 L96,76 L96,86 L84,86 Z"/>
+        <path d="M86,78.5 L94,78.5 M86,81 L94,81 M86,83.5 L94,83.5"/>
+        <path d="M3,3 L9,3 M3,3 L3,7"/>
+      </svg>
+      <i class="hatch hatch-a"><b></b></i>
+      <i class="hatch hatch-b"><b></b></i>
+      <i class="screw" style="left:12px;top:12px"></i><i class="screw" style="right:14px;top:40px"></i>
+      <i class="screw" style="left:12px;bottom:14px"></i><i class="screw" style="right:14px;bottom:14px"></i>
+      <i class="screw" style="left:12px;top:48%"></i><i class="screw" style="right:14px;top:52%"></i>
+      <span class="decal decal-caution" style="right:64px;top:14px">▲ CAUTION<small>注意 · 自动运行中</small></span>
+      <span class="decal decal-serial" style="right:28px;bottom:118px">TD-01 / AUTOMATION<small>TYPE-C CONTROL UNIT<br>SER. 2026-1118<br>LOCAL BASE</small></span>
+      <span class="decal decal-arrows" style="left:26px;bottom:108px">▶▶▶</span>
+      <span class="decal decal-no" style="right:22px;top:25.5%">01</span>
+      <span class="decal decal-step" style="left:104px;top:25%">NO STEP</span>
+      <i class="leader" style="right:70px;top:20.2%"></i>
+      <span class="decal decal-blocks" style="left:26px;top:25.2%"><i></i><i></i><i></i><i></i><i></i></span>
+    </div>
+    <div class="scan-clip" aria-hidden="true"><i class="scan"></i></div>
+    <div class="rail rail-top" aria-hidden="true"><span class="rail-tag">同步率<span class="dr-en"> SYNC RATE</span></span><canvas class="dr-canvas" id="dr-canvas"></canvas><b class="dr-rate num" id="dr-rate">90.0%</b><span class="dr-count"><em class="dr-long">刷新倒计时</em><em class="dr-short">刷新</em> <i class="num" id="dr-count">--:--</i></span><i class="rail-lamp"></i></div>
+    <div class="hero-body">
+    <div class="badge" id="badge" aria-label="当前操作员">
+      <div class="badge-photo"><img id="badge-img" alt="操作员头像" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'/%3E"></div>
+      <div class="badge-info">
+        <span class="badge-role">OPERATOR · 操作员</span>
+        <span class="badge-name" id="badge-name">操作员</span>
+        <span class="badge-line"><i></i><b>在线</b><span id="badge-level">所有者 · 全部权限</span></span>
+        <span class="badge-line num" id="badge-since"></span>
+      </div>
+      <div class="badge-code" aria-hidden="true"></div>
+    </div>
+    <div class="hero-grid">
+      <div class="hero-text">
+        <div class="title-card"><span class="tc-small" id="tc-small"></span><span class="tc-big" id="tc-big"></span><span class="tc-count num" id="tc-count"></span></div>
+        <span class="tc-en" id="tc-en"></span>
+        <p class="tc-line" id="tc-line"></p>
+        <ul class="why" id="hero-why" hidden></ul>
+      </div>
+      <div class="wall" id="wall" aria-label="每个任务一格：绿色正常，红色异常，黄色维修中，橙色带红斜杠是已暂停"></div>
+    </div>
+    <p class="kinds num" id="kinds"></p>
+    <div class="readouts" id="stats"></div>
+    </div>
+    <div class="rail rail-bottom" aria-hidden="true"><i class="rail-ticks"></i><span class="rail-code" id="rail-foot">LINK OK</span><i class="rail-hazard"></i></div>
+    </div></div>
+    <i class="bolt" style="left:8px;top:8px"></i><i class="bolt" style="right:30px;top:8px"></i><i class="bolt" style="left:30px;bottom:8px"></i><i class="bolt" style="right:8px;bottom:8px"></i>
+  </section>
+
+  <section class="block" aria-labelledby="h-tasks" id="tasks">
+    <div class="block-head"><span class="sec-no">01</span><h2 id="h-tasks">任务状态</h2><div class="sec-side"><span class="sec-en">TASK STATUS</span><span class="block-sub num" id="tasks-sub"></span></div></div>
+    <div class="notice" data-kind="plain" id="empty">还没有读到任务状态；读到后这里会列出全部自动任务。</div>
+    <div class="projects" id="projects" hidden></div>
+    <div class="notice" id="unregistered" hidden></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-waiting" id="waiting">
+    <div class="block-head"><span class="sec-no">02</span><h2 id="h-waiting">等你处理</h2><div class="sec-side"><span class="sec-en">AWAITING YOU</span><span class="block-sub num" id="waiting-sub"></span></div></div>
+    <div class="notice" data-kind="plain" id="waiting-empty">现在没有事在等你处理。定时任务遇到要你决定或要你亲手做的事，会列在这里。</div>
+    <div class="items" id="waiting-open"></div>
+    <p class="subhead" id="h-progress" hidden>你已回答，正在办</p>
+    <div class="items" id="waiting-progress"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-todos" id="todos">
+    <div class="block-head"><span class="sec-no">03</span><h2 id="h-todos">今日待办</h2><div class="sec-side"><span class="sec-en">TO-DO</span><span class="block-sub num" id="todos-sub"></span></div></div>
+    <div class="notice" data-kind="plain" id="todos-empty">今天还没有待办。录音回顾里提到的待办、在工卡待办板上自己加的，都会列在这里。</div>
+    <details class="recap-todos" id="recap-todos" open hidden></details>
+  </section>
+
+  <section class="block" aria-labelledby="h-daily" id="daily">
+    <div class="block-head"><span class="sec-no">04</span><h2 id="h-daily">每日总结</h2><div class="sec-side"><span class="sec-en">DAILY SUMMARY</span><span class="block-sub num" id="daily-sub"></span></div></div>
+    <div class="notice" data-kind="plain" id="daily-empty">还没有每日总结。每天 23:00 会用当天的每小时回顾写一份。</div>
+    <div class="duty-log" id="duty-log" hidden></div>
+    <div class="projects" id="recap-days"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-meetings" id="meetings">
+    <div class="block-head"><span class="sec-no">05</span><h2 id="h-meetings">会议纪要</h2><div class="sec-side"><span class="sec-en">MEETING MINUTES</span><span class="block-sub num" id="meetings-sub"></span></div></div>
+    <div class="notice" data-kind="plain" id="meetings-empty">还没有会议纪要。录音里有会议时，会自动写好放在这里。</div>
+    <div class="meetings" id="recap-meetings"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-recap" id="recap">
+    <div class="block-head"><span class="sec-no">06</span><h2 id="h-recap">每小时回顾</h2><div class="sec-side"><span class="sec-en">HOURLY RECAP</span><span class="block-sub num" id="recap-sub"></span><button type="button" class="fold-all" id="recap-fold" hidden>全部展开</button></div></div>
+    <div class="notice" data-kind="plain" id="recap-empty">今天还没有录音回顾。在工卡最下面点“录音”，录过的每个小时会在下一个整点后出现在这里。录音文件每天 23:50 删掉，回顾和每日总结会留下。</div>
+    <div class="projects" id="recap-hours"></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-log">
+    <div class="block-head"><span class="sec-no">07</span><h2 id="h-log">日志</h2><div class="sec-side"><span class="sec-en">LOG</span></div></div>
+    <div class="projects">
+      <details class="project" data-state="ok" id="recent-fold">
+        <summary><span class="project-text"><span class="project-name">近 3 天已完成</span><span class="project-sum num" id="recent-sum"></span></span><span class="caret"></span></summary>
+        <div class="log-wrap"><div class="projects" id="waiting-recent"></div></div>
+      </details>
+      <details class="project" data-state="withdrawn" id="today-fold">
+        <summary><span class="project-text"><span class="project-name">所有日志</span><span class="project-sum num" id="today-sum"></span></span><span class="caret"></span></summary>
+        <div class="log-wrap">
+          <ol class="log" id="today"></ol>
+          <button class="ctl log-more" data-kind="quiet" type="button" id="today-more" hidden></button>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <footer>状态由 TaskDeck 只读扫描这台电脑上的自动任务得到，时间都是这台电脑的本地时间。</footer>
+</div>
+
+<script>
+(function () {
+  var STALE_MINUTES = 12;
+  var ORDER = { bad: 0, fixing: 0.5, paused: 1, partial: 2, unknown: 2, ok: 3 };
+  var snapshot = null;
+  var opened = {};      // 项目 id → 你手动展开或收起过的状态；没动过的项目，有异常才默认展开
+  var $ = function (id) { return document.getElementById(id); };
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (key) {
+      if (key === 'text') node.textContent = attrs[key];
+      else if (key === 'state') node.setAttribute('data-state', attrs[key]);
+      else if (key === 'tone') node.setAttribute('data-tone', attrs[key]);
+      else node.setAttribute(key, attrs[key]);
+    });
+    (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+    return node;
+  }
+  function chip(tone, text) { return el('span', { class: 'chip num', tone: tone, text: text }); }
+
+  function ageMinutes() {
+    if (!snapshot || !snapshot.checked_at) return null;
+    var time = Date.parse(snapshot.checked_at);
+    return Number.isFinite(time) ? Math.max(0, Math.round((Date.now() - time) / 60000)) : null;
+  }
+
+  // 数字从上一次的值滚动到新值；第一次从 0 开始。
+  var shown = new WeakMap();
+  var running = new WeakMap();
+  function countUp(node, target) {
+    var from = shown.has(node) ? shown.get(node) : 0;
+    shown.set(node, target);
+    var token = {};
+    running.set(node, token);
+    var finish = function () { if (running.get(node) === token) { running.delete(node); node.textContent = String(target).padStart(2, '0'); } };
+    if (from === target || document.hidden || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { finish(); return; }
+    var startTime = null;
+    function frame(time) {
+      if (running.get(node) !== token) return;
+      if (startTime === null) startTime = time;
+      var progress = Math.min(1, (time - startTime) / 900);
+      if (progress >= 1) { finish(); return; }
+      node.textContent = String(Math.round(from + (target - from) * (1 - Math.pow(1 - progress, 3)))).padStart(2, '0');
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    // 动画被浏览器放慢或暂停时（例如页面在后台），到点直接显示真实数字。
+    setTimeout(finish, 1200);
+  }
+
+  // 顶部那条细线：离下一次同步还有多久（这台电脑每 5 分钟同步一次）。
+  var SYNC_SECONDS = 300;
+  // 顶部长条里的同步率曲线：每 90 毫秒重画一次。
+  function drawSyncRail() {
+    var canvas = $('dr-canvas');
+    if (!canvas || !snapshot || !snapshot.checked_at) return;
+    var started = Date.parse(snapshot.checked_at);
+    var elapsed = Number.isFinite(started) ? Math.max(0, (Date.now() - started) / 1000) : 0;
+    var progress = Math.min(1, elapsed / SYNC_SECONDS), left = Math.max(0, Math.round(SYNC_SECONDS - elapsed));
+    $('dr-rate').textContent = (progress >= 1 ? '100.0' : (Math.floor((90 + progress * 10) * 10) / 10).toFixed(1)) + '%';
+    $('dr-count').textContent = left > 0 ? String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0') : '刷新中';
+    var ratio = Math.min(2, window.devicePixelRatio || 1) < 2 ? 2 : 2, width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || !height) return;
+    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
+    var pen = canvas.getContext('2d');
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    var off = 1 - progress, mid = height * 0.5, amp = height * 0.34, time = Date.now() / 1000, waves = Math.max(1.2, width / 80);
+    function curve(color, phase, stretch, gain, glow) {
+      pen.beginPath();
+      for (var x = 0; x <= width; x += 2) {
+        var angle = (x / width) * Math.PI * waves * stretch - time * 2.2 + phase;
+        var y = mid + amp * gain * (Math.sin(angle) * 0.72 + Math.sin(angle * 2.3 + phase * 1.7) * 0.28);
+        if (x === 0) pen.moveTo(x, y); else pen.lineTo(x, y);
+      }
+      pen.strokeStyle = color; pen.lineWidth = 1.6; pen.shadowColor = color; pen.shadowBlur = glow; pen.stroke(); pen.shadowBlur = 0;
+    }
+    curve('#ff7a1a', 0, 1, 1, 5);
+    curve(off < 0.003 ? '#eafff0' : '#3dff7a', off * Math.PI * 1.15, 1 + off * 0.35, 1 - off * 0.4, off < 0.003 ? 10 : 5);
+    pen.globalCompositeOperation = 'destination-in';
+    var fade = pen.createLinearGradient(0, 0, width, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)'); fade.addColorStop(0.06, 'rgba(0,0,0,1)'); fade.addColorStop(0.94, 'rgba(0,0,0,1)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
+    pen.fillStyle = fade; pen.fillRect(0, 0, width, height);
+    pen.globalCompositeOperation = 'source-over';
+  }
+  setInterval(drawSyncRail, 90);
+
+  function renderSync() {
+    if (!snapshot || !snapshot.checked_at) return;
+    var time = Date.parse(snapshot.checked_at);
+    if (!Number.isFinite(time)) return;
+    var elapsed = Math.max(0, (Date.now() - time) / 1000);
+    var left = Math.round(SYNC_SECONDS - elapsed);
+    $('sync').hidden = false;
+    $('sync-fill').style.width = Math.min(100, (elapsed / SYNC_SECONDS) * 100) + '%';
+    $('sync-now').textContent = 'LOCAL ' + new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date());
+    $('rail-foot').textContent = left > 0 ? 'LINK OK · NEXT ' + String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0') : 'LINK WAIT';
+    $('sync-next').textContent = left > 0 ? '下次同步 -' + String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0') : '等待同步…';
+  }
+
+  function renderFreshness() {
+    var age = ageMinutes();
+    if (age === null) return;
+    var ago = age < 1 ? '不到 1 分钟前' : age < 60 ? age + ' 分钟前' : Math.floor(age / 60) + ' 小时 ' + (age % 60) + ' 分钟前';
+    var stale = age > STALE_MINUTES;
+    $('fresh').textContent = (snapshot.checked_at_local || '').slice(-5) + ' 上报 · ' + ago;
+    $('live').setAttribute('data-state', stale ? 'stale' : 'fresh');
+    $('stale').hidden = !stale;
+    if (stale) $('stale').textContent = '这台电脑已经 ' + ago.replace('前', '') + '没有上报了。下面是最后一次上报时的情况，现在可能已经变了。可能的原因：电脑关机或休眠、Claude 应用没开、上报任务被暂停。';
+  }
+
+  function stat(tone, number, label, code, href) {
+    return el('a', { class: 'readout', tone: tone, href: href }, [
+      el('span', { class: 'readout-code', text: code }),
+      el('span', { class: 'readout-number num', text: String(number).padStart(2, '0') }),
+      el('span', { class: 'readout-label', text: label }),
+    ]);
+  }
+
+  // 任务上的按钮。暂停：一直停着，直到你按启动。重跑一次：现在触发一次，和定时触发一样。
+  // 点一下就写进网页数据库（不再二次确认），这台电脑下次同步（最多 5 分钟）时执行，结果再显示回来。
+  // 页面上不让人干等这 5 分钟：几秒后就显示“电脑已接手”“正在修/正在执行”。
+  var asking = {};      // 任务 id → 你点了但还没确认的动作
+  var posting = {};     // 任务 id → 正在提交
+  var refixNotes = {};  // 任务 id → 上次没修好后你写的补充说明（还没提交）
+  var postFailed = {};  // 任务 id → 提交失败的说明
+  var requested = {};   // 请求 id → 网页数据库里的按钮请求
+  // 工卡本机版可以接别家 AI（2026-11-25）：按钮上的名字跟着工卡设置走（window.__aiName），默认 Claude。
+  function aiName() { return window.__aiName || 'Claude'; }
+  var ACTION_NAME = { pause: '暂停', start: '启动', rerun: '重跑一次' };
+  Object.defineProperty(ACTION_NAME, 'fix', { enumerable: true, get: function () { return '叫 ' + aiName() + ' 来修'; } });
+  var ACTION_ASK = {
+    pause: '暂停后这个任务会一直停着，直到你按“启动”。',
+    start: '启动后这个任务恢复按原来的时间运行。',
+    rerun: '现在触发一次，和定时触发一样；任务自己的时间和检查规则照常生效。',
+  };
+  Object.defineProperty(ACTION_ASK, 'fix', { enumerable: true, get: function () { return aiName() + ' 会去查原因并修理，只恢复原来的功能；可能要十几分钟，结果会显示在这里。'; } });
+  var RESULT_TONE = { done: 'ok', failed: 'bad', expired: 'warn', rejected: 'warn', running: 'accent' };
+
+  // 这个任务最近一次按钮请求：先看这台电脑报回来的结果，没有再看还在等执行的。
+  function latestRequest(taskId) {
+    var results = (snapshot.requests || []).filter(function (row) { return row.task_id === taskId; });
+    var resultIds = {};
+    (snapshot.requests || []).forEach(function (row) { resultIds[row.id] = true; });
+    var waitingRows = Object.keys(requested).map(function (id) { return Object.assign({ id: id }, requested[id]); })
+      .filter(function (row) { return row.task_id === taskId && !resultIds[row.id] && Date.now() - Date.parse(row.requested_at) < 35 * 60000; });
+    var all = results.concat(waitingRows.map(function (row) { return Object.assign({}, row, { status: 'waiting' }); }));
+    all.sort(function (a, b) { return String(b.requested_at).localeCompare(String(a.requested_at)); });
+    return all[0] || null;
+  }
+
+  function sendRequest(task, action, note) {
+    if (!database || posting[task.id]) return;
+    var id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    var request = { task_id: task.id, action: action, requested_at: new Date().toISOString() };
+    if (action === 'fix' && note && note.trim()) request.note = note.trim().slice(0, 2000);
+    posting[task.id] = true; delete postFailed[task.id]; render();
+    database.doc('requests/' + id).set(request).then(function () {
+      requested[id] = request; delete asking[task.id]; delete posting[task.id]; if (request.note) delete refixNotes[task.id]; render();
+      flash('已提交“' + ACTION_NAME[action] + '”。');
+      setTimeout(render, 3100); setTimeout(render, 7100);
+    }).catch(function (error) {
+      delete posting[task.id];
+      postFailed[task.id] = '没有提交成功（' + (error && error.code ? error.code : '未知原因') + '）。再点一次；还不行就告诉 Claude。';
+      render();
+    });
+  }
+
+  function elapsedText(since) {
+    var seconds = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 1000));
+    if (!Number.isFinite(seconds)) return '--:--';
+    return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  }
+  setInterval(function () {
+    Array.prototype.forEach.call(document.querySelectorAll('.op-time[data-since]'), function (node) {
+      var since = node.getAttribute('data-since');
+      node.textContent = clock(since) + ' 提交 · 已过 ' + elapsedText(since);
+    });
+  }, 1000);
+
+  function controls(task) {
+    var canToggle = task.can_pause === true;
+    var canRerun = task.can_rerun === true && task.state !== 'paused';
+    var latest = latestRequest(task.id);
+    var canFix = task.can_fix === true && task.state === 'bad'; // 没出问题的任务不放“叫 Claude 来修”
+    if (!canToggle && !canRerun && !canFix && !latest) return null;
+    var waitingNow = latest && (latest.status === 'waiting' || latest.status === 'running');
+    var kids = [];
+    // 异常任务：不用先点一次按钮，直接摆出“确认叫 Claude 来修”。
+    var directFix = false; // 所有按钮都是点一下就提交，不再要“确认”（原来只有“叫 Claude 来修”这样）
+    // 已提交、还没办完：按钮收起，换成一块“进行中”的动画面板。
+    if (waitingNow) {
+      var isFix = latest.action === 'fix';
+      // 点了之后几秒就显示“电脑接手”、再几秒显示“修理中/执行中”；不让你干等这台电脑下一次同步。
+      var since = (Date.now() - Date.parse(latest.requested_at)) / 1000;
+      var taken = latest.status === 'running' || since >= 3;
+      var working = latest.status === 'running' || since >= 7;
+      var doing = latest.action_name || ACTION_NAME[latest.action] || latest.action;
+      var steps = ['已提交', '电脑接手', isFix ? '修理中' : '执行中'];
+      var at = working ? 2 : 1;
+      var svg = '<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="op-ring op-ring-a" cx="50" cy="50" r="44"/><circle class="op-ring op-ring-b" cx="50" cy="50" r="34"/><circle class="op-ring op-ring-c" cx="50" cy="50" r="24"/><path class="op-hex" d="M50 34l13.9 8v16L50 66l-13.9-8V42z"/><path class="op-cross" d="M50 2v12M50 86v12M2 50h12M86 50h12"/><circle class="op-dot" cx="50" cy="50" r="4"/></svg>';
+      var dial = el('div', { class: 'op-dial' }); dial.innerHTML = svg;
+      var panel = el('div', { class: 'op', 'data-kind': isFix ? 'fix' : 'run', 'data-head': isFix ? 'REPAIR · 维修中' : 'EXECUTING · 执行中' }, [
+        el('div', { class: 'op-body' }, [
+          dial,
+          el('div', { class: 'op-text' }, [
+            el('b', { class: 'op-word', text: working ? (isFix ? 'Claude 正在修' : '正在' + doing) : taken ? '电脑已接手' : '正在连接电脑' }),
+            el('span', { class: 'op-en', text: working ? (isFix ? 'REPAIR IN PROGRESS' : 'IN PROGRESS') : taken ? 'ACCEPTED' : 'CONNECTING' }),
+            el('span', { class: 'op-time num', 'data-since': latest.requested_at, text: clock(latest.requested_at) + ' 提交 · 已过 ' + elapsedText(latest.requested_at) }),
+          ]),
+        ]),
+        el('div', { class: 'op-steps' }, steps.map(function (name, index) {
+          return el('span', { class: 'op-step', 'data-at': index < at ? 'past' : index === at ? 'now' : 'next', text: name });
+        })),
+        el('div', { class: 'op-wave' }, Array.from({ length: 28 }, function (_, index) { return el('i', { style: 'animation-delay:' + (index * -0.09).toFixed(2) + 's' }); })),
+        latest.status === 'running' && latest.message ? el('div', { class: 'op-note', text: latest.message }) : null,
+      ]);
+      return el('div', { class: 'controls' }, [panel]);
+    }
+    var others = [];
+    if (directFix) {
+      if (canToggle) {
+        var sideAction = task.paused === true ? 'start' : 'pause';
+        var side = el('button', { class: 'ctl', 'data-kind': 'quiet', type: 'button', text: ACTION_NAME[sideAction] });
+        side.disabled = !database;
+        side.addEventListener('click', function () { sendRequest(task, sideAction); });
+        others.push(side);
+      }
+      if (canRerun) {
+        var sideRerun = el('button', { class: 'ctl', 'data-kind': 'quiet', type: 'button', text: ACTION_NAME.rerun });
+        sideRerun.disabled = !database;
+        sideRerun.addEventListener('click', function () { sendRequest(task, 'rerun'); });
+        others.push(sideRerun);
+      }
+    }
+    if (asking[task.id] || directFix) {
+      var action = asking[task.id] || 'fix';
+      var yes = el('button', { class: 'ctl', 'data-primary': '', type: 'button', text: posting[task.id] ? '正在提交…' : '确认' + ACTION_NAME[action] });
+      var no = el('button', { class: 'ctl', 'data-kind': 'quiet', type: 'button', text: '取消' });
+      yes.disabled = !database || Boolean(posting[task.id]);
+      yes.addEventListener('click', function () { sendRequest(task, action); });
+      no.addEventListener('click', function () { delete asking[task.id]; delete postFailed[task.id]; render(); });
+      kids.push(el('div', { class: 'ctl-ask' }, [
+        el('span', { text: ACTION_NAME[action] + '“' + task.name + '”？' + ACTION_ASK[action] }),
+        el('div', { class: 'control-row' }, directFix ? [yes].concat(others) : [yes, no]),
+        postFailed[task.id] ? el('span', { class: 'meta', text: postFailed[task.id] }) : null,
+      ]));
+    } else if (canToggle || canRerun || canFix) {
+      var row = [];
+      if (canFix) {
+        var fix = el('button', { class: 'ctl', 'data-kind': task.state === 'bad' ? 'fix' : 'fix-quiet', type: 'button', text: ACTION_NAME.fix });
+        fix.disabled = !database || Boolean(waitingNow);
+        fix.addEventListener('click', function () { sendRequest(task, 'fix'); });
+        if (task.state === 'bad') row.unshift(fix); else row.fixLast = fix;
+      }
+      if (canToggle) {
+        var toggleAction = task.state === 'paused' || task.paused === true ? 'start' : 'pause';
+        var toggle = el('button', { class: 'ctl', 'data-kind': toggleAction, type: 'button', text: ACTION_NAME[toggleAction] });
+        toggle.disabled = !database || Boolean(waitingNow);
+        toggle.addEventListener('click', function () { sendRequest(task, toggleAction); });
+        row.push(toggle);
+      }
+      if (canRerun) {
+        var rerun = el('button', { class: 'ctl', type: 'button', text: ACTION_NAME.rerun });
+        rerun.disabled = !database || Boolean(waitingNow);
+        rerun.addEventListener('click', function () { sendRequest(task, 'rerun'); });
+        row.push(rerun);
+      }
+      if (row.fixLast) row.push(row.fixLast);
+      if (posting[task.id]) row.forEach(function (button) { button.disabled = true; });
+      kids.push(el('div', { class: 'control-row' }, row));
+      if (posting[task.id]) kids.push(el('span', { class: 'meta', text: '正在提交…' }));
+      if (postFailed[task.id]) kids.push(el('span', { class: 'meta', text: postFailed[task.id] }));
+    }
+    if (latest) {
+      var name = latest.action_name || ACTION_NAME[latest.action] || latest.action;
+      var text = latest.status === 'waiting'
+        ? clock(latest.requested_at) + ' 已提交“' + name + '”，正在处理'
+        : clock(latest.requested_at) + ' “' + name + '”：' + (latest.message || latest.status);
+      kids.push(el('div', { class: 'ctl-result num', 'data-tone': latest.status === 'waiting' ? 'accent' : (RESULT_TONE[latest.status] || '') , text: text }));
+      if (latest.note) kids.push(el('div', { class: 'meta refix-said', text: '你那次补充的：' + latest.note }));
+      // 修过了但还是坏的：在这里直接补充意见（打字或用 Mac 的听写说话）再修，不用回到对话窗口。
+      if (latest.action === 'fix' && latest.status !== 'waiting' && latest.status !== 'running' && task.state === 'bad' && task.can_fix === true) {
+        var box = el('textarea', { class: 'note refix-note', id: 'refix-' + task.id, rows: '3', maxlength: '2000', placeholder: '还没修好？把你知道的情况、想让它怎么修写在这里（也可以用 Mac 的听写直接说），再点下面的按钮。', 'aria-label': '给维修的补充说明' });
+        box.value = refixNotes[task.id] || '';
+        box.addEventListener('input', function () { refixNotes[task.id] = box.value; again.disabled = !database || !box.value.trim() || Boolean(posting[task.id]); });
+        var again = el('button', { class: 'ctl', 'data-kind': 'fix', type: 'button', text: posting[task.id] ? '正在提交…' : '带着这段话再修' });
+        again.disabled = !database || !box.value.trim() || Boolean(posting[task.id]);
+        again.addEventListener('click', function () { sendRequest(task, 'fix', box.value); });
+        kids.push(el('div', { class: 'refix' }, [box, el('div', { class: 'control-row' }, [again])]));
+      }
+    }
+    return el('div', { class: 'controls' }, kids);
+  }
+
+  // 第 03 栏：每小时回顾。数据在 snapshot.recap（录音 → 本机转文字 → 总结、纪要、待办；不含逐字稿）。
+  var openedHours = {};
+  function todayLocal() { return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+  function todoRow(todo, hourLabel) {
+    var who = todo.who && todo.who !== '未说明' ? todo.who : '', when = todo.when && todo.when !== '未说明' ? todo.when : '';
+    var meta = el('span', { class: 'todo-meta' }, [who ? el('b', { text: who }) : null]);
+    meta.appendChild(document.createTextNode((who ? ' · ' : '') + (when ? when + ' · ' : '') + (hourLabel === '自己加的' ? hourLabel : hourLabel + ' 提到')));
+    return el('div', { class: 'todo-row' }, [el('span', { class: 'todo-what', text: String(todo.what || '') }), meta]);
+  }
+  function recapTodos() {
+    var recap = snapshot.recap, rows = [];
+    if (!(recap && recap.date === todayLocal() && Array.isArray(recap.hours))) return rows;
+    // 打勾：电脑上报的 todo.done，加上工卡上刚点、还没上报的 window.__todoDone（键：日期|小时|待办原文）。
+    var local = window.__todoDone || {};
+    // 工卡上以本机的打勾记录为准（取消勾也要马上算回去）；网页上用电脑上报的 done。
+    var onDeck = !!window.__todoDone;
+    function isDone(reported, key) { return onDeck ? !!local[key] : !!(reported || local[key]); }
+    recap.hours.forEach(function (hour) { (hour.todos || []).forEach(function (todo) {
+      if (todo && todo.what) rows.push({ todo: todo, label: hour.from || hour.hour, done: isDone(todo.done, recap.date + '|' + hour.hour + '|' + todo.what) });
+    }); });
+    // 自己加的待办（工卡待办板 ➕）：电脑上报的 recap.manual，加上工卡上刚加、还没上报的 window.__todoManual。
+    var seen = {};
+    (recap.manual || []).forEach(function (item) { if (item && item.what && !seen[item.what]) { seen[item.what] = 1; rows.push({ todo: { what: item.what }, label: '自己加的', manual: true, done: isDone(item.done, recap.date + '|manual|' + item.what) }); } });
+    (window.__todoManual || []).forEach(function (item) { var what = item && item.date === recap.date ? item.what : ''; if (what && !seen[what]) { seen[what] = 1; rows.push({ todo: { what: what }, label: '自己加的', manual: true, done: isDone(false, recap.date + '|manual|' + what) }); } });
+    return rows;
+  }
+  function recapTodoCount() { return recapTodos().filter(function (row) { return !row.done; }).length; }
+  window.__recapTodos = recapTodos;
+  function renderRecap() {
+    var recap = snapshot.recap, fresh = recap && recap.date === todayLocal() && Array.isArray(recap.hours);
+    var hours = fresh ? recap.hours.slice().reverse() : [];
+    $('recap-empty').hidden = hours.length > 0;
+    if (recap && recap.problem) $('recap-empty').textContent = recap.problem;
+    renderDays(recap);
+    var todos = recapTodos();
+    var left = todos.filter(function (row) { return !row.done; });
+    todos = left.concat(todos.filter(function (row) { return row.done; }));
+    var withContent = hours.filter(function (hour) { return hour.status === 'ok'; }).length;
+    $('recap-sub').textContent = hours.length ? '今天 ' + hours.length + ' 个小时有录音 · ' + withContent + ' 个有内容' : '';
+    $('todos-sub').textContent = todos.length ? '还剩 ' + left.length + ' 条' + (todos.length > left.length ? ' · 已办 ' + (todos.length - left.length) + ' 条' : '') : '';
+    $('todos-empty').hidden = todos.length > 0;
+    $('recap-todos').hidden = todos.length === 0;
+    // 待办只在这一处列，可以点标题收起。
+    $('recap-todos').replaceChildren.apply($('recap-todos'), [el('summary', { class: 'recap-todos-head' }, [el('span', { text: '待办清单' }), el('span', { class: 'num', text: '还剩 ' + left.length + ' 条' }), el('span', { class: 'caret' })])]
+      .concat(todos.map(function (row) { var node = todoRow(row.todo, row.label); if (row.done) node.setAttribute('data-done', ''); return node; })));
+    $('recap-hours').replaceChildren.apply($('recap-hours'), hours.map(function (hour) {
+      var span = (hour.from || hour.hour + ':00') + ' – ' + (hour.to || '');
+      if (hour.status !== 'ok') {
+        return el('div', { class: 'recap-quiet num', text: span + ' · ' + (hour.status === 'pending' ? '整理中，下个整点后出总结' : '安静的一小时。') });
+      }
+      var notes = (hour.notes || []).filter(Boolean), own = (hour.todos || []).filter(function (todo) { return todo && todo.what; });
+      var node = el('details', { class: 'project', state: 'ok', 'data-hour': hour.hour }, [
+        el('summary', {}, [
+          el('span', { class: 'project-text' }, [
+            el('span', { class: 'project-name num', text: span }),
+            // 一句话总结直接露在外面，下面一行小字写信息量、重点条数、录了多久。
+            el('span', { class: 'recap-line', text: String(hour.summary || '') }),
+            el('span', { class: 'project-sum', text: '信息' + (hour.density || '适中') + (notes.length ? ' · ' + notes.length + ' 个重点' : '') + ' · 录了 ' + (hour.recorded_minutes || 0) + ' 分钟' }),
+          ]),
+          el('span', { class: 'caret' }),
+        ]),
+        el('div', { class: 'recap-body' }, [
+          notes.length ? el('span', { class: 'recap-label', text: '纪要' }) : null,
+          notes.length ? el('ul', { class: 'recap-notes' }, notes.map(function (note) { return el('li', { text: String(note) }); })) : null,
+        ]),
+      ]);
+      if (openedHours[hour.hour]) node.open = true;
+      node.addEventListener('toggle', function () { openedHours[hour.hour] = node.open; syncFold(); });
+      return node;
+    }));
+    syncFold();
+  }
+  // 会议纪要：单独一栏，每天的都留着，新的在前。删除在工卡上点。
+  var openedMeetings = {};
+  function renderMeetings(meetings) {
+    function bullets(rows) { return el('ul', { class: 'recap-notes' }, rows.map(function (row) { return el('li', { text: String(row) }); })); }
+    meetings = meetings.filter(function (meeting) { return meeting && meeting.title && meeting.date; });
+    $('meetings-empty').hidden = meetings.length > 0;
+    $('meetings-sub').textContent = meetings.length ? meetings.length + ' 份' : '';
+    var weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    $('recap-meetings').replaceChildren.apply($('recap-meetings'), meetings.map(function (meeting) {
+      var people = meeting.people || [], topics = meeting.topics || [], decisions = meeting.decisions || [], open = meeting.open || [];
+      var todos = (meeting.todos || []).filter(function (todo) { return todo && todo.what; });
+      var parts = meeting.date.split('-').map(Number), when = parts[1] + ' 月 ' + parts[2] + ' 日 ' + weekday[new Date(parts[0], parts[1] - 1, parts[2]).getDay()];
+      var key = [meeting.date, meeting.from, meeting.title].join('|');
+      var body = [];
+      if (decisions.length) body.push(el('span', { class: 'recap-label', text: '定下来的事' }), bullets(decisions));
+      if (todos.length) body.push(el('span', { class: 'recap-label', text: '会后要做' }), el('ul', { class: 'recap-notes' }, todos.map(function (todo) {
+        var meta = [todo.who, todo.when].filter(function (part) { return part && part !== '未说明'; }).join(' · ');
+        return el('li', {}, [el('span', { text: todo.what }), meta ? el('small', { text: meta }) : null]);
+      })));
+      if (open.length) body.push(el('span', { class: 'recap-label', text: '还没定的事' }), bullets(open));
+      if (topics.length) body.push(el('span', { class: 'recap-label', text: '谈了什么' }));
+      topics.forEach(function (topic) { body.push(el('span', { class: 'meeting-topic', text: String(topic.title || '') }), bullets(topic.points || [])); });
+      var node = el('details', { class: 'meeting' }, [
+        el('summary', {}, [
+          el('span', { class: 'meeting-bar' }, [el('span', { class: 'num', text: when }), el('span', { class: 'num', text: meeting.from + ' – ' + meeting.to }), el('i', {}), el('span', { class: 'caret' })]),
+          el('span', { class: 'meeting-head' }, [
+            el('span', { class: 'meeting-title', text: meeting.title }),
+            people.length > 1 ? el('span', { class: 'project-sum', text: '参加：' + people.join('、') }) : null,
+            el('span', { class: 'recap-line', text: String(meeting.summary || '') }),
+            el('span', { class: 'project-sum', text: [topics.length ? '议题 ' + topics.length : '', decisions.length ? '定了 ' + decisions.length : '', todos.length ? '要做 ' + todos.length : ''].filter(Boolean).join(' · ') }),
+          ]),
+        ]),
+        el('div', { class: 'meeting-body' }, body),
+      ]);
+      node.open = !!openedMeetings[key];
+      node.addEventListener('toggle', function () { openedMeetings[key] = node.open; });
+      return node;
+    }));
+  }
+  // 每小时回顾：一键全部展开 / 全部收起。
+  function hourCards() { return Array.prototype.slice.call(document.querySelectorAll('#recap-hours details')); }
+  function syncFold() {
+    var cards = hourCards(), btn = $('recap-fold');
+    btn.hidden = cards.length < 2;
+    btn.textContent = cards.length && cards.every(function (card) { return card.open; }) ? '全部收起' : '全部展开';
+  }
+  $('recap-fold').addEventListener('click', function () {
+    var open = $('recap-fold').textContent === '全部展开';
+    hourCards().forEach(function (card) { card.open = open; });
+    syncFold();
+  });
+  // 第 04 栏：每日总结（每天 23:00 用每小时回顾写）。新的在前；最新一天默认展开，其余收起。
+  // 打卡记录（工卡上的上班 / 下班按钮）：最近 7 天，每天一行。
+  function renderDuty(recap) {
+    var days = recap && Array.isArray(recap.attendance) ? recap.attendance.filter(function (day) { return day && day.date; }).slice(0, 7) : [];
+    $('duty-log').hidden = days.length === 0;
+    var weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    $('duty-log').replaceChildren.apply($('duty-log'), [el('span', { class: 'recap-label', text: '打卡记录' })].concat(days.map(function (day) {
+      var parts = day.date.split('-').map(Number);
+      var spans = (day.segments || []).map(function (segment) { return segment.from + '–' + (segment.to || (segment.missing ? '没打下班卡' : '上班中')); }).join('　');
+      var minutes = Number(day.minutes) || 0;
+      return el('div', { class: 'duty-row' }, [
+        el('span', { class: 'duty-day num', text: (day.date === todayLocal() ? '今天' : parts[1] + '/' + parts[2]) + ' ' + weekday[new Date(parts[0], parts[1] - 1, parts[2]).getDay()] }),
+        el('span', { class: 'duty-spans num', text: spans }),
+        el('span', { class: 'duty-total num', text: minutes ? Math.floor(minutes / 60) + ' 小时 ' + (minutes % 60) + ' 分' : '' }),
+      ]);
+    })));
+  }
+  var openedDays = {};
+  function renderDays(recap) {
+    renderDuty(recap);
+    renderMeetings(recap && Array.isArray(recap.meetings) ? recap.meetings : []);
+    var days = recap && Array.isArray(recap.days) ? recap.days.filter(function (day) { return day && day.date; }) : [];
+    $('daily-empty').hidden = days.length > 0;
+    $('daily-sub').textContent = days.length ? '最近 ' + days.length + ' 天' : '';
+    var weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    $('recap-days').replaceChildren.apply($('recap-days'), days.map(function (day, index) {
+      var parts = day.date.split('-').map(Number), when = parts[1] + ' 月 ' + parts[2] + ' 日 ' + weekday[new Date(parts[0], parts[1] - 1, parts[2]).getDay()];
+      var notes = (day.notes || []).filter(Boolean), hrs = (day.hours || []).length;
+      var node = el('details', { class: 'project recap-day', 'data-state': day.status === 'ok' ? 'ok' : 'withdrawn', 'data-day': day.date }, [
+        el('summary', {}, [
+          el('span', { class: 'project-text' }, [
+            el('span', { class: 'project-name num', text: (day.date === todayLocal() ? '今天 · ' : '') + when }),
+            el('span', { class: 'recap-line', text: String(day.summary || '') }),
+            el('span', { class: 'project-sum', text: (hrs ? '用了 ' + hrs + ' 个小时的回顾' : '没有有内容的小时') + (notes.length ? ' · ' + notes.length + ' 个要点' : '') }),
+          ]),
+          notes.length ? el('span', { class: 'caret' }) : null,
+        ]),
+        notes.length ? el('div', { class: 'recap-body' }, [
+          el('span', { class: 'recap-label', text: '要点' }),
+          el('ul', { class: 'recap-notes' }, notes.map(function (note) { return el('li', { text: String(note) }); })),
+        ]) : null,
+      ]);
+      node.open = day.date in openedDays ? openedDays[day.date] : index === 0;
+      node.addEventListener('toggle', function () { openedDays[day.date] = node.open; });
+      return node;
+    }));
+  }
+
+  // 第 02 栏：今天发生了什么。数据在 snapshot.today（新的在前）；默认先显示 8 条。
+  var todayAll = false, TODAY_FIRST = 12;
+  function renderToday() {
+    var rows = Array.isArray(snapshot.today) ? snapshot.today.filter(function (row) { return row && row.title; }) : [];
+    var failed = rows.filter(function (row) { return row.tone === 'bad'; }).length;
+    $('today').hidden = rows.length === 0;
+    $('today-sum').textContent = rows.length === 0 ? '今天还没有记录' : '今天共 ' + rows.length + ' 条' + (failed ? ' · 其中 ' + failed + ' 条是失败' : '') + (rows[0] && clock(rows[0].at) ? ' · 最近 ' + clock(rows[0].at) : '');
+    // “今天最近一次成功运行”是每个任务都会有的例行记录，量大又没什么可看的；排到后面，
+    // 让修理、异常、恢复、你点过的按钮这些事排在最前面（例行记录多时，重要的事不能被挤到后面）。
+    var routine = rows.filter(function (row) { return /今天最近一次成功运行$/.test(String(row.title)); });
+    var events = rows.filter(function (row) { return routine.indexOf(row) < 0; });
+    rows = events.concat(routine);
+    var shown = todayAll ? rows : events.slice(0, TODAY_FIRST);
+    $('today').replaceChildren.apply($('today'), shown.map(function (row) {
+      // 任务名已经单独显示在上面一行，标题里重复的任务名去掉；补充说明里的频道编号对人没用，也去掉。
+      var name = row.task_name || '', title = String(row.title);
+      if (name && title.indexOf(name) === 0) title = title.slice(name.length).replace(/^[\s：:]+/, '');
+      if (name) title = title.replace('你对 ' + name + ' 点了', '你点了');
+      var detail = String(row.detail || '').replace(/（\d{15,}）/g, '');
+      return el('li', { class: 'log-row', 'data-tone': ['ok', 'bad', 'warn', 'info'].indexOf(row.tone) >= 0 ? row.tone : 'info' }, [
+        el('span', { class: 'log-time', text: clock(row.at) || '--:--' }),
+        el('span', { class: 'log-dot' }),
+        el('div', { class: 'log-body' }, [
+          row.task_name ? el('span', { class: 'log-task', text: row.task_name }) : null,
+          el('span', { class: 'log-title', text: title || row.title }),
+          detail ? el('span', { class: 'log-detail', text: detail }) : null,
+        ]),
+      ]);
+    }));
+    var more = $('today-more');
+    more.hidden = rows.length <= shown.length && !todayAll;
+    more.textContent = todayAll ? '收起' : '展开其余 ' + (rows.length - shown.length) + ' 条' + (routine.length ? '（其中 ' + routine.length + ' 条是例行运行记录）' : '');
+  }
+
+  function projectSummary(project) {
+    var tasks = project.tasks || [];
+    var ids = {}; ids[project.id] = true; tasks.forEach(function (task) { ids[task.id] = true; });
+    var wait = pendingWaiting().filter(function (item) { return item.task && ids[item.task]; }).length;
+    var base = projectSummaryBase(project, tasks);
+    return wait > 0 ? wait + ' 件等你处理 · ' + base : base;
+  }
+
+  // 点顶部“为什么”里的一条：直接跳到那件事的卡片（或那个任务），展开所在项目，闪一下。
+  function jumpTo(row) {
+    var target = null;
+    if (row.waiting_id) target = document.querySelector('[data-wait-id="' + row.waiting_id + '"]');
+    if (!target && row.task_id) target = document.querySelector('.task[data-task-id="' + row.task_id + '"]');
+    if (!target) return false;
+    var project = target.closest('.project');
+    if (project) { project.open = true; opened[project.getAttribute('data-id')] = true; }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('flash'); void target.offsetWidth; target.classList.add('flash');
+    setTimeout(function () { target.classList.remove('flash'); }, 2400);
+    return true;
+  }
+
+  function projectSummaryBase(project, tasks) {
+    var bad = tasks.filter(function (task) { return task.state === 'bad'; }).length;
+    var paused = tasks.filter(function (task) { return task.state === 'paused'; }).length;
+    var fixing = tasks.filter(function (task) { return task.state === 'fixing'; }).length;
+    if (fixing > 0 && bad === 0) return fixing + ' 个维修中' + (paused > 0 ? ' · ' + paused + ' 个已暂停' : '');
+    if (bad > 0) return bad + ' 个异常' + (paused > 0 ? ' · ' + paused + ' 个已暂停' : '');
+    if (paused > 0) return tasks.length + ' 个任务 · ' + paused + ' 个已暂停';
+    return tasks.length + ' 个任务 · 没发现异常';
+  }
+
+  // 你刚点了“叫 Claude 来修”、电脑还没报回结果时，页面先把这个任务当成“维修中”显示（黄色），不让它继续报红。
+  function applyLocalRepairs() {
+    if (!snapshot || !Array.isArray(snapshot.projects)) return;
+    var mine = {};
+    Object.keys(requested).forEach(function (id) {
+      var row = requested[id];
+      if (row.action === 'fix' && Date.now() - Date.parse(row.requested_at) < 35 * 60000) mine[row.task_id] = id;
+    });
+    // 只看这一次点击自己的结果：同一个任务今天早些时候修完的记录不算（2026-11-19 就因为这个，点了修理首页仍是红色）。
+    (snapshot.requests || []).forEach(function (row) { if (mine[row.task_id] === row.id && row.status !== 'running') delete mine[row.task_id]; });
+    var changed = false;
+    snapshot.projects.forEach(function (project) {
+      (project.tasks || []).forEach(function (task) {
+        if (task.state === 'bad' && mine[task.id]) { task.state = 'fixing'; changed = true; }
+      });
+      if (project.state === 'bad' && !(project.tasks || []).some(function (task) { return task.state === 'bad'; })) project.state = 'fixing';
+    });
+    if (!changed) return;
+    var counts = snapshot.counts || (snapshot.counts = {});
+    var all = [].concat.apply([], snapshot.projects.map(function (project) { return project.tasks || []; }));
+    counts.bad = all.filter(function (task) { return task.state === 'bad'; }).length;
+    counts.fixing = all.filter(function (task) { return task.state === 'fixing'; }).length;
+    var overall = snapshot.overall;
+    if (!overall || !Array.isArray(overall.reasons)) return;
+    overall.reasons.forEach(function (row) { if (row.kind === 'task' && mine[row.task_id]) { row.kind = 'fixing'; row.detail = 'Claude 正在修'; } });
+    var n = function (kind) { return overall.reasons.filter(function (row) { return row.kind === kind; }).length; };
+    overall.state = n('task') ? 'bad' : n('fixing') ? 'fixing' : n('waiting') ? 'waiting' : 'ok';
+    overall.headline = [n('task') ? n('task') + ' 个任务异常' : '', n('fixing') ? n('fixing') + ' 个任务维修中' : '', n('waiting') ? n('waiting') + ' 件事等你处理' : ''].filter(Boolean).join('，') || '全部正常';
+  }
+  // 任务总数按类型分开数。
+  var KIND_SHORT = { '本机定时任务': '本地脚本', 'Claude 定时任务': 'Claude 任务', 'Google 小脚本': 'Google 脚本' };
+  function kindsLine() {
+    var byKind = (snapshot && snapshot.counts && snapshot.counts.by_kind) || null;
+    if (!byKind) {
+      byKind = {};
+      (snapshot && snapshot.projects || []).forEach(function (project) { (project.tasks || []).forEach(function (task) { byKind[task.kind] = (byKind[task.kind] || 0) + 1; }); });
+    }
+    var order = ['Claude 定时任务', '本机定时任务', 'Google 小脚本'];
+    return Object.keys(byKind).sort(function (a, b) { return (order.indexOf(a) + 9) % 9 - (order.indexOf(b) + 9) % 9; })
+      .map(function (kind) { return [KIND_SHORT[kind] || kind, byKind[kind]]; });
+  }
+
+  function render() {
+    if (!snapshot || !Array.isArray(snapshot.projects)) return;
+    var activeNote = document.activeElement;
+    render.typing = activeNote && activeNote.classList && activeNote.classList.contains('note') ? { id: activeNote.id, value: activeNote.value } : null;
+    var waitingTaskIds = {};
+    pendingWaiting().forEach(function (item) { if (item.task) waitingTaskIds[item.task] = true; });
+    applyLocalRepairs();
+    var counts = snapshot.counts || {};
+    var bad = counts.bad || 0;
+    $('empty').hidden = true;
+    $('projects').hidden = false;
+    $('tasks-sub').textContent = '共 ' + (counts.total || 0) + ' 个 · ' + (bad > 0 ? bad + ' 个异常' : counts.fixing > 0 ? counts.fixing + ' 个维修中' : '没发现异常');
+
+    var projects = snapshot.projects.slice().sort(function (a, b) { return (ORDER[a.state] ?? 1) - (ORDER[b.state] ?? 1); });
+    $('projects').replaceChildren.apply($('projects'), projects.map(function (project) {
+      var tasks = (project.tasks || []).slice().sort(function (a, b) { return (waitingTaskIds[b.id] ? 1 : 0) - (waitingTaskIds[a.id] ? 1 : 0) || (ORDER[a.state] ?? 1) - (ORDER[b.state] ?? 1); });
+      var node = el('details', { class: 'project', state: project.state, 'data-id': project.id }, [
+        el('summary', {}, [
+          el('span', { class: 'project-text' }, [
+            el('span', { class: 'project-name', text: project.name }),
+            el('span', { class: 'project-sum num', text: projectSummary(project) }),
+            el('span', { class: 'dots' }, tasks.map(function (task) { return el('i', { state: task.state, title: task.name }); })),
+          ]),
+          el('span', { class: 'caret' }),
+        ]),
+        project.goal ? el('p', { class: 'goal', text: project.goal }) : null,
+        el('div', { class: 'task-waiting items', 'data-wait-task': project.id }),
+        el('ul', { class: 'tasks' }, tasks.map(function (task) {
+          return el('li', { class: 'task', state: task.state, 'data-task-id': task.id }, [
+            el('i', { class: 'mark', state: task.state }),
+            el('div', { class: 'task-main' }, [
+              el('div', { class: 'task-line' }, [
+                el('span', { class: 'task-name', text: task.name }),
+                task.state === 'bad' ? chip('bad', '异常') : null,
+                task.state === 'fixing' ? chip('warn', 'Claude 维修中') : null,
+                task.state === 'paused' ? chip('warn', '已暂停' + (task.paused_at ? ' · ' + dayText(task.paused_at) + ' 起' : '')) : null,
+                task.running_now ? chip('warn', '正在运行') : null,
+              ]),
+              el('p', { class: 'meta', text: task.kind + ' · ' + task.schedule }),
+              el('p', { class: 'detail', text: task.detail || '没有更多说明' }),
+              controls(task),
+              el('div', { class: 'task-waiting items', 'data-wait-task': task.id }),
+            ]),
+          ]);
+        })),
+      ]);
+      var hasWaiting = waitingTaskIds[project.id] || tasks.some(function (task) { return waitingTaskIds[task.id]; });
+      node.open = Object.prototype.hasOwnProperty.call(opened, project.id) ? opened[project.id] : (project.state === 'bad' || Boolean(hasWaiting));
+      node.addEventListener('toggle', function () { opened[project.id] = node.open; });
+      return node;
+    }));
+    // 这台电脑上实际装着、但登记表里没有的自动任务：清单里看不到它们，所以单独提示。
+    // 2026-11-27 起没登记的任务会自动列进“新发现的任务”一组照常监控，不再单独提示、不用人去说。
+    $('unregistered').hidden = true;
+    renderWaiting();
+    renderFreshness();
+    renderSync();
+    if (!render.entered) {
+      bootLine('读取自动任务状态', (counts.total || 0) + ' 个');
+      bootLine('系统状态', bad > 0 ? '警报 · ' + bad + ' 个异常' : '全部正常', bad > 0 ? 'bad' : 'ok');
+      closeBoot();
+      Array.prototype.forEach.call(document.querySelectorAll('.project'), function (node, index) { setTimeout(function () { node.classList.add('pop'); setTimeout(function () { node.classList.remove('pop'); }, 420); }, 1700 + index * 70); });
+    }
+    if (!render.entered) { render.entered = true; Array.prototype.forEach.call(document.querySelectorAll('.hero, .block'), function (node, index) { node.classList.add('rise'); node.style.animationDelay = (index * 90) + 'ms'; }); }
+  }
+
+  // 背景里缓慢漂移的光点，近的两点之间连一条很淡的线。页面不可见或系统要求减少动效时不画。
+  function startSky() {
+    var canvas = $('sky');
+    if (!canvas || !canvas.getContext || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    var context = canvas.getContext('2d');
+    var points = [];
+    var width = 0, height = 0, ratio = Math.min(window.devicePixelRatio || 1, 2);
+    function resize() {
+      width = window.innerWidth; height = window.innerHeight;
+      canvas.width = width * ratio; canvas.height = height * ratio;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      var count = Math.round(Math.min(60, Math.max(22, (width * height) / 22000)));
+      points = Array.from({ length: count }, function () { return { x: Math.random() * width, y: Math.random() * height, vx: (Math.random() - 0.5) * 0.22, vy: (Math.random() - 0.5) * 0.22, r: Math.random() * 1.4 + 0.5 }; });
+    }
+    function draw() {
+      if (!document.hidden) {
+        context.clearRect(0, 0, width, height);
+        for (var i = 0; i < points.length; i += 1) {
+          var a = points[i];
+          a.x += a.vx; a.y += a.vy;
+          if (a.x < 0 || a.x > width) a.vx = -a.vx;
+          if (a.y < 0 || a.y > height) a.vy = -a.vy;
+          context.beginPath(); context.arc(a.x, a.y, a.r, 0, Math.PI * 2); context.fillStyle = 'rgba(140, 200, 255, 0.55)'; context.fill();
+          for (var j = i + 1; j < points.length; j += 1) {
+            var b = points[j], dx = a.x - b.x, dy = a.y - b.y, distance = Math.sqrt(dx * dx + dy * dy);
+            if (distance < 130) { context.beginPath(); context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); context.strokeStyle = 'rgba(120, 170, 255, ' + (0.16 * (1 - distance / 130)) + ')'; context.lineWidth = 1; context.stroke(); }
+          }
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+    resize(); window.addEventListener('resize', resize); requestAnimationFrame(draw);
+  }
+
+  // “等你处理”：你点选项并确认后，答案写进网页数据库；这台电脑下次上报时读走，提出问题的任务下次运行时照办。
+  var database = null;
+  var submitted = {};   // 事项 id → 已写进数据库的答案
+  var choosing = {};    // 事项 id → 你点了但还没确认的选项 key
+  var sending = {};     // 事项 id → 正在提交
+  var failed = {};      // 事项 id → 提交失败的说明
+  var bannerTimer = null;
+  var STOPS = ['已提交', '已收到', '处理中', '已办完'];
+
+  function flash(text) {
+    $('banner').textContent = text; $('banner').hidden = false;
+    clearTimeout(bannerTimer); bannerTimer = setTimeout(function () { $('banner').hidden = true; }, 6000);
+  }
+  function clock(iso) {
+    var time = Date.parse(iso);
+    return Number.isFinite(time) ? new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(time)) : '';
+  }
+  function dayText(iso) {
+    var time = Date.parse(iso);
+    if (!Number.isFinite(time)) return '';
+    return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(time));
+  }
+  function taskName(id) {
+    var found = null;
+    (snapshot.projects || []).forEach(function (project) { (project.tasks || []).forEach(function (task) { if (task.id === id) found = project.name + ' · ' + task.name; }); });
+    return found || (id === 'claude-session' ? '和 Claude 的对话' : id === 'mail' ? '邮箱' : id);
+  }
+  function foot(item) {
+    if (item.kind === 'mail') return el('p', { class: 'item-foot num', text: '邮件 · ' + dayText(item.created_at) + ' 收到' });
+    return el('p', { class: 'item-foot num', text: '来自 ' + taskName(item.task) + ' · ' + dayText(item.created_at) + ' 提出' });
+  }
+
+  // 邮件：只有一个按钮“去 X 回”，在工卡选好的 AI 里打开写好内容的新对话。回信在 AI 里完成，读过或回过的信下次查邮件时自己消失。
+  function mailCard(item) {
+    var canOpen = Boolean(window.webkit && webkit.messageHandlers && webkit.messageHandlers.taskdeck);
+    var button = el('button', { class: 'choice', type: 'button' }, [el('span', { text: '去 ' + aiName() + ' 回' })]);
+    button.disabled = !canOpen;
+    button.addEventListener('click', function () {
+      webkit.messageHandlers.taskdeck.postMessage({ type: 'reply', id: item.id });
+      flash('正在打开 ' + aiName() + '，回信内容已经写好，你看过再让它发。');
+    });
+    return el('article', { class: 'item', 'data-status': 'open', 'data-wait-id': item.id }, [
+      el('div', { class: 'item-head' }, [
+        el('div', {}, [chip('warn', '邮件要回')]),
+        el('h3', { class: 'item-title', text: item.title }),
+        item.detail ? el('p', { class: 'item-detail', text: item.detail, style: 'white-space: pre-line' }) : null,
+      ]),
+      el('div', { class: 'choices' }, [button]),
+      canOpen ? null : el('p', { class: 'meta', text: '在工卡自己的窗口里才能用这个按钮：点桌面上的工卡打开。' }),
+      foot(item),
+    ]);
+  }
+
+  // 进度线。reached：已经走完几站（0 到 4）；下一站是正在等的那一站，会跳动。
+  function track(reached) {
+    return el('ol', { class: 'track', 'aria-label': '进度：' + (reached >= 4 ? '已办完' : '正在' + STOPS[reached]) }, STOPS.map(function (label, index) {
+      var state = index < reached ? 'done' : index === reached ? 'now' : 'todo';
+      return el('li', { class: 'stop', 'data-step': state }, [
+        el('i', { class: 'stop-dot' }),
+        el('span', { class: 'stop-no num', text: '0' + (index + 1) }),
+        el('span', { class: 'stop-name', text: label }),
+      ]);
+    }));
+  }
+  function statusLine(strong, small) {
+    return el('div', { class: 'status-line' }, [el('strong', { text: strong }), small ? el('span', { text: small }) : null]);
+  }
+
+  function submit(item, key) {
+    if (!database || sending[item.id]) return;
+    var noteBox = document.getElementById('note-' + item.id);
+    var answer = { item_id: item.id, key: key, note: noteBox ? noteBox.value.trim().slice(0, 300) : '', answered_at: new Date().toISOString() };
+    sending[item.id] = true; delete failed[item.id]; renderWaiting();
+    database.doc('answers/' + item.id).set(answer).then(function () {
+      submitted[item.id] = answer; delete choosing[item.id]; delete sending[item.id]; renderWaiting();
+      flash('已提交。这台电脑最多 5 分钟后收到。');
+    }).catch(function (error) {
+      delete sending[item.id];
+      failed[item.id] = '没有提交成功（' + (error && error.code ? error.code : '未知原因') + '）。再点一次确认；还不行就告诉 Claude。';
+      renderWaiting();
+    });
+  }
+
+  function openCard(item) {
+    if (item.kind === 'mail') return mailCard(item);
+    var kids = [
+      el('div', { class: 'item-head' }, [
+        el('div', {}, [chip('warn', item.kind === 'action' ? '要你亲手做' : '要你决定')]),
+        el('h3', { class: 'item-title', text: item.title }),
+        item.detail ? el('p', { class: 'item-detail', text: item.detail }) : null,
+      ]),
+    ];
+    if (choosing[item.id]) {
+      var chosen = item.options.find(function (option) { return option.key === choosing[item.id]; });
+      var confirmButton = el('button', { class: 'act', 'data-primary': '', type: 'button', text: sending[item.id] ? '正在提交…' : '确认提交' });
+      var backButton = el('button', { class: 'act', type: 'button', text: '改选' });
+      confirmButton.disabled = Boolean(sending[item.id]);
+      confirmButton.addEventListener('click', function () { submit(item, chosen.key); });
+      backButton.addEventListener('click', function () { delete choosing[item.id]; delete failed[item.id]; renderWaiting(); });
+      var note = el('input', { class: 'note', id: 'note-' + item.id, type: 'text', maxlength: '300', placeholder: '想补充的话写在这里（可以不写）', 'aria-label': '补充说明' });
+      kids.push(el('div', { class: 'confirm' }, [
+        el('p', { class: 'confirm-pick', text: '你选的是：' + chosen.label }),
+        note,
+        el('div', { class: 'confirm-row' }, [confirmButton, backButton]),
+        failed[item.id] ? el('p', { class: 'meta', text: failed[item.id] }) : null,
+      ]));
+    } else {
+      kids.push(el('div', { class: 'choices' }, item.options.map(function (option) {
+        var button = el('button', { class: 'choice', type: 'button' }, [el('span', { text: option.label })]);
+        button.disabled = !database;
+        button.addEventListener('click', function () { choosing[item.id] = option.key; renderWaiting(); });
+        return button;
+      })));
+      if (!database) kids.push(el('p', { class: 'meta', text: '现在读不到数据库，暂时不能回答。刷新一次再试。' }));
+    }
+    kids.push(foot(item));
+    return el('article', { class: 'item', 'data-status': 'open', 'data-wait-id': item.id }, kids);
+  }
+
+  function answerOf(item) {
+    var sent = submitted[item.id];
+    if (item.answer) return item.answer;
+    if (!sent) return null;
+    return { label: (item.options.find(function (option) { return option.key === sent.key; }) || {}).label || sent.key, note: sent.note, answered_at: sent.answered_at };
+  }
+  function answerText(answer) { return answer ? '你的回答：' + answer.label + (answer.note ? '（' + answer.note + '）' : '') : ''; }
+
+  // 已经回答、还没办完的事：显示走到了哪一站。
+  function progressCard(item) {
+    var answer = answerOf(item);
+    var reached = item.status === 'open' ? 1 : 2;
+    var now = item.status === 'open'
+      ? ['已提交，等这台电脑接收', '下一次同步时读取，最多 5 分钟']
+      : item.status === 'working'
+        ? [item.progress_note || '正在处理', item.received_at ? clock(item.received_at) + ' 收到你的回答' : '']
+        : ['已收到，排上了', '等提出这件事的任务下次运行，或等 Claude 接手'];
+    return el('article', { class: 'item', 'data-status': 'progress', 'data-wait-id': item.id }, [
+      el('div', { class: 'item-head' }, [
+        el('h3', { class: 'item-title', text: item.title }),
+        answer ? el('p', { class: 'item-detail', text: answerText(answer) + (answer.answered_at ? ' · ' + clock(answer.answered_at) : '') }) : null,
+      ]),
+      track(reached),
+      statusLine(now[0], now[1]),
+      foot(item),
+    ]);
+  }
+
+  // 已经结束的事：和任务状态一样，一件事一张小卡片，点“展开”才看细节。
+  var openedItems = {};
+  function closedCard(item) {
+    var done = item.status === 'done';
+    var when = item.closed_at ? dayText(item.closed_at) : '';
+    var node = el('details', { class: 'project', state: done ? 'ok' : 'withdrawn' }, [
+      el('summary', {}, [
+        el('span', { class: 'project-text' }, [
+          el('span', { class: 'project-name', text: item.title }),
+          el('span', { class: 'project-sum num', text: (done ? '已办完' : '已作废') + (when ? ' · ' + when : '') }),
+        ]),
+        el('span', { class: 'caret' }),
+      ]),
+      el('div', { class: 'fold-body' }, [
+        item.answer ? el('p', { class: 'item-detail', text: answerText(item.answer) }) : null,
+        done ? track(4) : null,
+        item.close_note ? statusLine(done ? '已办完' : '不用再处理', item.close_note) : null,
+        foot(item),
+      ]),
+    ]);
+    node.open = openedItems[item.id] === true;
+    node.addEventListener('toggle', function () { openedItems[item.id] = node.open; });
+    return node;
+  }
+
+  // 顶部：一张大字标题卡，加一面蜂巢墙。墙上一格是一个任务：绿色正常，红色异常并闪烁，黄色已暂停。
+  // 点一格会跳到那个任务所在的项目并展开。
+  var WALL_ROW = 7;
+  var wallLit = false, toneShown = null;
+  // 蜂巢墙第一次出现时一格一格点亮；用定时器而不是纯动画，保证最后每一格都亮在真实状态上。
+  function lightWall() {
+    if (wallLit) return;
+    var cells = document.querySelectorAll('#wall .hex');
+    Array.prototype.forEach.call(cells, function (cell, index) { setTimeout(function () { cell.setAttribute('data-lit', '1'); }, 500 + index * 55); });
+    setTimeout(function () { wallLit = true; Array.prototype.forEach.call(document.querySelectorAll('#wall .hex'), function (cell) { cell.setAttribute('data-lit', '1'); }); }, 700 + cells.length * 55);
+  }
+  // 砸入动画播完就摘掉；浏览器没播动画时也不会停在放大发虚的那一帧。
+  function slam(node) { node.classList.remove('slam'); void node.offsetWidth; node.classList.add('slam'); setTimeout(function () { node.classList.remove('slam'); }, 450); }
+  function setTicker(alert, total, bad, openCount, fixingCount) {
+    var parts = !alert && fixingCount ? ['维修中', 'REPAIR IN PROGRESS', 'Claude 正在修 ' + fixingCount + ' 个任务', 'STAND BY', '修好后自动变回绿色', 'TASKDECK AUTOMATION TERMINAL']
+      : alert
+      ? ['警报', 'EMERGENCY', bad + ' 个任务异常', 'TASK FAILURE DETECTED', '点红色的格子查看', 'CALL CLAUDE TO REPAIR']
+      : ['ALL SYSTEMS NOMINAL', total + ' 个任务在运行', 'NO ANOMALY DETECTED', openCount > 0 ? openCount + ' 件事等你回答' : '没有事在等你', 'TASKDECK AUTOMATION TERMINAL', '每 5 分钟同步一次'];
+    var key = parts.join('|');
+    if ($('ticker').getAttribute('data-key') === key) return;
+    $('ticker').setAttribute('data-key', key);
+    $('ticker').replaceChildren.apply($('ticker'), parts.concat(parts).map(function (text) { return el('span', { text: text + '  ///' }); }));
+  }
+  // 开机自检画面：逐行出字，数据到了就掀开；最多显示几秒，读不到数据也会自己收起。
+  var bootStarted = Date.now(), bootClosed = false;
+  function bootLine(text, result, tone) {
+    if (bootClosed) return;
+    $('boot-lines').appendChild(el('div', { class: 'boot-line', 'data-tone': tone || 'ok' }, [el('span', { text: text }), el('b', { text: result })]));
+  }
+  var plugBegun = false, closeWanted = false;
+  function closeBoot() {
+    if (bootClosed) return;
+    if (!plugBegun) { closeWanted = true; return; }
+    bootClosed = true;
+    var wait = Math.max(0, (plug3d ? 4500 : 2900) - (Date.now() - bootStarted));
+    setTimeout(function () { $('boot').setAttribute('data-done', ''); setTimeout(function () { $('boot').hidden = true; if (plug3d) plug3d.stop(); }, 700); }, wait);
+  }
+
+  // 3D 版开场：操作舱旋转着插进机体接口，镜头从高处绕下来跟拍、锁定时推近、最后拉远。
+  // 画面完全由“开始后过了几秒”决定，所以掉帧或中途被暂停都不会错位；浏览器不支持 3D 时退回平面版。
+  var plug3d = null;
+  function initPlug3D() {
+    if (plug3d || !window.THREE) return;
+    try {
+      var T = window.THREE, host = $('plug-3d');
+      var renderer = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      host.appendChild(renderer.domElement);
+      var scene = new T.Scene();
+      scene.background = new T.Color(0x030202);
+      scene.fog = new T.Fog(0x030202, 12, 34);
+      var camera = new T.PerspectiveCamera(42, 1, 0.1, 80);
+      var ORANGE = 0xff7a1a, GREEN = 0x3dff7a;
+      var edgeMat = new T.LineBasicMaterial({ color: ORANGE });
+      var armorMat = new T.MeshStandardMaterial({ color: 0x17120d, metalness: 0.5, roughness: 0.62 });
+      function armor(geometry, x, y, z, rotZ) {
+        var mesh = new T.Mesh(geometry, armorMat);
+        mesh.position.set(x, y, z); if (rotZ) mesh.rotation.z = rotZ;
+        mesh.add(new T.LineSegments(new T.EdgesGeometry(geometry, 20), edgeMat));
+        scene.add(mesh); return mesh;
+      }
+      var grid = new T.GridHelper(70, 70, 0xff7a1a, 0x3a1c06); scene.add(grid);
+      // 机体接口
+      armor(new T.BoxGeometry(7, 2.2, 4.4), 0, 1.1, 0);
+      armor(new T.BoxGeometry(2.4, 1.3, 3.6), -4.3, 0.95, 0, 0.36);
+      armor(new T.BoxGeometry(2.4, 1.3, 3.6), 4.3, 0.95, 0, -0.36);
+      armor(new T.BoxGeometry(1.2, 0.5, 4.8), -2.4, 2.3, 0);
+      armor(new T.BoxGeometry(1.2, 0.5, 4.8), 2.4, 2.3, 0);
+      armor(new T.CylinderGeometry(1.25, 1.6, 0.4, 6), 0, 2.4, 0);
+      var collar = new T.Mesh(new T.CylinderGeometry(0.6, 0.74, 0.5, 28, 1, true), new T.MeshStandardMaterial({ color: 0x241b12, metalness: 0.6, roughness: 0.5, side: T.DoubleSide }));
+      collar.position.y = 2.85; scene.add(collar);
+      var hole = new T.Mesh(new T.CircleGeometry(0.59, 28), new T.MeshBasicMaterial({ color: 0x000000 }));
+      hole.rotation.x = -Math.PI / 2; hole.position.y = 2.62; scene.add(hole);
+      var rimMat = new T.MeshBasicMaterial({ color: ORANGE });
+      var rim = new T.Mesh(new T.TorusGeometry(0.63, 0.04, 8, 40), rimMat);
+      rim.rotation.x = Math.PI / 2; rim.position.y = 3.1; scene.add(rim);
+      [[-2.9, 2.21, 1.7], [2.9, 2.21, 1.7], [-2.9, 2.21, -1.7], [2.9, 2.21, -1.7], [-1.2, 2.61, 0.9], [1.2, 2.61, 0.9]].forEach(function (at) {
+        var bolt = new T.Mesh(new T.CylinderGeometry(0.13, 0.13, 0.08, 12), new T.MeshStandardMaterial({ color: 0x6b5a45, metalness: 0.8, roughness: 0.35 }));
+        bolt.position.set(at[0], at[1], at[2]); scene.add(bolt);
+      });
+      // 导轨和定位环
+      var railMat = new T.MeshBasicMaterial({ color: 0x8a3f0a });
+      [0, 1, 2].forEach(function (index) {
+        var angle = index * Math.PI * 2 / 3 + Math.PI / 6;
+        var rail = new T.Mesh(new T.BoxGeometry(0.07, 11, 0.07), railMat);
+        rail.position.set(Math.cos(angle) * 0.95, 8.6, Math.sin(angle) * 0.95); scene.add(rail);
+      });
+      var rings = [4.8, 6.3, 7.8, 9.3, 10.8, 12.3].map(function (y) {
+        var ring = new T.Mesh(new T.TorusGeometry(0.95, 0.025, 6, 48), new T.MeshBasicMaterial({ color: 0x5a2a08 }));
+        ring.rotation.x = Math.PI / 2; ring.position.y = y; scene.add(ring); return ring;
+      });
+      // 锁栓
+      var clampMat = new T.MeshStandardMaterial({ color: 0x8a3f0a, emissive: 0x3a1a04, metalness: 0.5, roughness: 0.5 });
+      var clamps = [0, 1, 2].map(function (index) {
+        var angle = index * Math.PI * 2 / 3 + Math.PI / 2;
+        var clamp = new T.Mesh(new T.BoxGeometry(0.4, 0.18, 0.26), clampMat);
+        clamp.userData.angle = angle; clamp.rotation.y = -angle; clamp.position.y = 3.22; scene.add(clamp); return clamp;
+      });
+      // 操作舱
+      // 外形比例：细长的白色圆筒，插入端收成圆锥头，尾端有一圈加粗的环和平盖。
+      var capsule = new T.Group();
+      var hullMat = new T.MeshStandardMaterial({ color: 0xe9e3d5, metalness: 0.4, roughness: 0.38 });
+      var darkMat = new T.MeshStandardMaterial({ color: 0x2a2620, metalness: 0.6, roughness: 0.45 });
+      function part(geometry, material, y) { var mesh = new T.Mesh(geometry, material); mesh.position.y = y; capsule.add(mesh); return mesh; }
+      part(new T.CylinderGeometry(0.36, 0.36, 5.6, 36), hullMat, 0);
+      part(new T.CylinderGeometry(0.36, 0.2, 0.7, 36), hullMat, -3.15);
+      part(new T.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), hullMat, -3.5);
+      part(new T.CylinderGeometry(0.45, 0.45, 0.42, 36), darkMat, 2.72);
+      part(new T.CylinderGeometry(0.4, 0.43, 0.14, 36), hullMat, 3.0);
+      part(new T.CylinderGeometry(0.2, 0.2, 0.06, 20), darkMat, 3.09);
+      [2.3, 1.2, -0.2, -1.1, -2.5].forEach(function (y) { part(new T.CylinderGeometry(0.366, 0.366, 0.035, 36, 1, true), darkMat, y); });
+      var label = document.createElement('canvas'); label.width = 512; label.height = 64;
+      var pen = label.getContext('2d');
+      pen.fillStyle = '#ff7a1a'; pen.fillRect(0, 0, 512, 64);
+      pen.fillStyle = '#140a02'; pen.font = '700 44px "Barlow Condensed", sans-serif'; pen.textBaseline = 'middle';
+      for (var mark = 0; mark < 4; mark += 1) { pen.fillText('01', mark * 128 + 14, 34); pen.fillRect(mark * 128 + 66, 14, 8, 36); pen.fillRect(mark * 128 + 80, 14, 8, 36); pen.fillRect(mark * 128 + 94, 14, 22, 36); }
+      var bandMat = new T.MeshStandardMaterial({ map: new T.CanvasTexture(label), metalness: 0.3, roughness: 0.5 });
+      part(new T.CylinderGeometry(0.372, 0.372, 0.34, 36, 1, true), bandMat, 1.85);
+      var stripeMat = new T.MeshStandardMaterial({ color: ORANGE, metalness: 0.3, roughness: 0.5 });
+      part(new T.CylinderGeometry(0.372, 0.372, 0.12, 36, 1, true), stripeMat, 0.2);
+      part(new T.CylinderGeometry(0.372, 0.372, 0.05, 36, 1, true), new T.MeshBasicMaterial({ color: 0xc9140c }), 0.05);
+      part(new T.CylinderGeometry(0.372, 0.372, 0.5, 36, 1, true), stripeMat, -1.8);
+      var windowMat = new T.MeshBasicMaterial({ color: 0x4a3414 });
+      [0, Math.PI].forEach(function (turn) {
+        var pane = new T.Mesh(new T.BoxGeometry(0.08, 0.9, 0.05), windowMat);
+        pane.position.set(Math.sin(turn) * 0.35, 0.95, Math.cos(turn) * 0.35); pane.rotation.y = turn; capsule.add(pane);
+      });
+      scene.add(capsule);
+      // 外围的线框塔架和锁定时的冲击波
+      var towerMat = new T.LineBasicMaterial({ color: 0x8a3f0a, transparent: true, opacity: 0.75 });
+      var tower = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(5.2, 12, 5.2)), towerMat); tower.position.y = 8.6; scene.add(tower);
+      [5.6, 8.6, 11.6].forEach(function (y) {
+        var frame = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(5.2, 0.5, 5.2)), towerMat); frame.position.y = y; scene.add(frame);
+        var brace = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(3.6, 0.02, 3.6)), towerMat); brace.position.y = y; brace.rotation.y = Math.PI / 4; scene.add(brace);
+      });
+      var waveMat = new T.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0 });
+      var wave = new T.Mesh(new T.TorusGeometry(1, 0.035, 6, 64), waveMat); wave.rotation.x = Math.PI / 2; wave.position.y = 2.65; scene.add(wave);
+      var wave2 = new T.Mesh(new T.TorusGeometry(1, 0.03, 6, 64), waveMat); wave2.rotation.x = Math.PI / 2; wave2.position.y = 0.05; scene.add(wave2);
+      // 灯
+      scene.add(new T.AmbientLight(0x6a5646, 0.95));
+      var key = new T.DirectionalLight(0xfff1de, 1.15); key.position.set(4, 9, 6); scene.add(key);
+      var warm = new T.PointLight(ORANGE, 1.1, 15); warm.position.set(0, 3.5, 2.6); scene.add(warm);
+      var lockLight = new T.PointLight(GREEN, 0, 13); lockLight.position.set(0, 3.9, 1.4); scene.add(lockLight);
+      // 镜头走位：[秒, 机位 x y z, 看向接口的比例(0=跟着操作舱 1=看接口), 视角]
+      var KEYS = [
+        [0.0, 9.0, 15.0, 11.5, 0, 46],
+        [0.9, -2.0, 9.0, 13.0, 0, 44],
+        [1.7, -5.2, 3.7, 5.4, 0.6, 42],
+        [2.5, -3.3, 3.3, 4.3, 1, 36],
+        [3.4, 3.0, 4.8, 5.0, 1, 40],
+        [4.5, 4.4, 8.4, 11.6, 1, 46],
+      ];
+      var path = new T.CatmullRomCurve3(KEYS.map(function (row) { return new T.Vector3(row[1], row[2], row[3]); }), false, 'centripetal');
+      var END = KEYS[KEYS.length - 1][0], LOCK = 1.75;
+      var socket = new T.Vector3(0, 3.9, 0), look = new T.Vector3(), cold = new T.Color(0x5a2a08), hot = new T.Color(ORANGE), green = new T.Color(GREEN);
+      function ease(value) { return value < 0.5 ? 4 * value * value * value : 1 - Math.pow(-2 * value + 2, 3) / 2; }
+      function draw(time) {
+        var t = Math.max(0, Math.min(END, time));
+        var width = host.clientWidth, height = host.clientHeight;
+        if (width && height && (renderer.domElement.width !== Math.round(width * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(height * renderer.getPixelRatio()))) {
+          renderer.setSize(width, height, false); camera.aspect = width / height;
+        }
+        var drop = ease(Math.min(1, t / 1.7));
+        capsule.position.y = 14 + (1.9 - 14) * drop;
+        capsule.rotation.y = (1 - drop) * Math.PI * 1.75;
+        var tip = capsule.position.y - 3.7;
+        rings.forEach(function (ring) { ring.material.color.copy(tip < ring.position.y ? (t >= LOCK ? green : hot) : cold); });
+        var locked = Math.max(0, Math.min(1, (t - LOCK) / 0.16));
+        clamps.forEach(function (clamp) {
+          var radius = 1.15 - 0.56 * locked;
+          clamp.position.x = Math.cos(clamp.userData.angle) * radius; clamp.position.z = Math.sin(clamp.userData.angle) * radius;
+        });
+        clampMat.color.set(locked >= 1 ? GREEN : 0x8a3f0a); clampMat.emissive.set(locked >= 1 ? 0x0f5a26 : 0x3a1a04);
+        rimMat.color.set(locked >= 1 ? GREEN : ORANGE);
+        windowMat.color.set(locked >= 1 ? GREEN : 0x4a3414);
+        var boom = t >= LOCK ? Math.min(1, (t - LOCK) / 0.9) : 0;
+        waveMat.opacity = boom > 0 && boom < 1 ? 1 - boom : 0;
+        wave.scale.set(1 + boom * 4.5, 1 + boom * 4.5, 1); wave2.scale.set(1.6 + boom * 9, 1.6 + boom * 9, 1);
+        lockLight.intensity = locked >= 1 ? 2.2 + Math.sin(t * 9) * 0.5 : 0;
+        var segment = 0;
+        while (segment < KEYS.length - 2 && t > KEYS[segment + 1][0]) segment += 1;
+        var from = KEYS[segment], to = KEYS[segment + 1];
+        var part = Math.max(0, Math.min(1, (t - from[0]) / (to[0] - from[0])));
+        camera.position.copy(path.getPoint((segment + part) / (KEYS.length - 1)));
+        var shake = t > 1.7 && t < 2.05 ? (1 - (t - 1.7) / 0.35) * 0.16 : 0;
+        camera.position.x += Math.sin(t * 91) * shake; camera.position.y += Math.cos(t * 77) * shake;
+        var mix = from[4] + (to[4] - from[4]) * part;
+        look.copy(capsule.position).lerp(socket, mix);
+        camera.fov = from[5] + (to[5] - from[5]) * part;
+        camera.lookAt(look); camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+        $('plug-cam').textContent = t < 1.7 ? 'CAM 01 · TRACK' : t < 2.5 ? 'CAM 02 · LOCK' : t < 3.4 ? 'CAM 03 · ORBIT' : 'CAM 04 · WIDE';
+      }
+      var began = 0, live = false;
+      function loop() { if (!live) return; draw((performance.now() - began) / 1000); requestAnimationFrame(loop); }
+      plug3d = {
+        start: function () { began = performance.now(); draw(0); if (!live) { live = true; requestAnimationFrame(loop); } },
+        stop: function () { live = false; },
+        draw: draw,
+      };
+      window.__plugDraw = draw; window.__plugRate = plugRate;
+      $('plug-stage').setAttribute('data-3d', '');
+    } catch (error) { plug3d = null; $('plug-stage').removeAttribute('data-3d'); }
+  }
+  // 操作舱插入的三步：下插 → 锁定 → 同步率升满。全部用定时器直接写终值。
+  function plugStep(step, word, en) { $('plug-stage').setAttribute('data-step', String(step)); $('plug-main').setAttribute('data-step', String(step)); if (word) { $('plug-word').textContent = word; $('plug-en').textContent = en; } }
+  var plugRateNow = 0, waveTimer = null;
+  function plugRate(value) { plugRateNow = value; $('plug-rate').textContent = value.toFixed(1).padStart(5, '0') + '%'; drawWave(); }
+  // 两条波形：橙色是基准，绿色带着相位差、频率差和幅度差；同步率到 100% 时三种差都归零，两条线叠成一条。
+  function drawWave() {
+    var canvas = $('plug-wave'), ratio = Math.min(2, window.devicePixelRatio || 1);
+    var width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || !height) return;
+    if (canvas.width !== Math.round(width * ratio)) { canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio); }
+    var pen = canvas.getContext('2d');
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pen.clearRect(0, 0, width, height);
+    pen.strokeStyle = 'rgba(255,122,26,0.14)'; pen.lineWidth = 1; pen.beginPath();
+    for (var gx = 0; gx <= width; gx += 22) { pen.moveTo(gx + 0.5, 0); pen.lineTo(gx + 0.5, height); }
+    for (var gy = 0; gy <= height; gy += 21) { pen.moveTo(0, gy + 0.5); pen.lineTo(width, gy + 0.5); }
+    pen.stroke();
+    var off = 1 - plugRateNow / 100, mid = height * 0.52, amp = Math.min(height * 0.24, 90), time = Date.now() / 1000;
+    function curve(color, phase, stretch, gain, glow) {
+      pen.beginPath();
+      for (var x = 0; x <= width; x += 2) {
+        var angle = (x / width) * Math.PI * 5 * stretch - time * 2.6 + phase;
+        var y = mid + amp * gain * (Math.sin(angle) * 0.72 + Math.sin(angle * 2.3 + phase * 1.7) * 0.28);
+        if (x === 0) pen.moveTo(x, y); else pen.lineTo(x, y);
+      }
+      pen.strokeStyle = color; pen.lineWidth = 2; pen.shadowColor = color; pen.shadowBlur = glow; pen.stroke(); pen.shadowBlur = 0;
+    }
+    curve('#ff7a1a', 0, 1, 1, 6);
+    curve(off < 0.002 ? '#eafff0' : '#3dff7a', off * Math.PI * 1.15, 1 + off * 0.45, 1 - off * 0.45, off < 0.002 ? 14 : 6);
+  }
+  var plugRun = 0;
+  function runPlug() {
+    var run = ++plugRun;
+    var lockAt = plug3d ? 1750 : 1350, syncAt = plug3d ? 2100 : 1650, syncFor = plug3d ? 1100 : 800;
+    if (plug3d) plug3d.start();
+    clearInterval(waveTimer);
+    waveTimer = setInterval(function () { if ($('boot').hidden) { clearInterval(waveTimer); return; } drawWave(); }, 40);
+    setTimeout(function () { if (run === plugRun) plugStep(1); }, 120);
+    setTimeout(function () { if (run === plugRun) plugStep(2, '锁定', 'LOCKED'); }, lockAt);
+    setTimeout(function () {
+      if (run !== plugRun) return;
+      var began = Date.now();
+      var tick = setInterval(function () {
+        if (run !== plugRun) { clearInterval(tick); return; }
+        var part = Math.min(1, (Date.now() - began) / syncFor);
+        plugRate(100 * (1 - Math.pow(1 - part, 2)));
+        if (part >= 1) { clearInterval(tick); plugStep(3, '同步完成', 'SYNCHRONIZED'); }
+      }, 40);
+    }, syncAt);
+  }
+  // 第一次打开：先等 3D 程序库（最多 1.5 秒），到了用 3D 版，没到用平面版。
+  function beginPlug() {
+    if (plugBegun) return;
+    plugBegun = true; bootStarted = Date.now();
+    initPlug3D(); runPlug();
+    if (closeWanted) closeBoot();
+  }
+  (function () {
+    var lib = document.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+    lib.onload = beginPlug; lib.onerror = beginPlug;
+    document.head.appendChild(lib);
+    setTimeout(beginPlug, 1500);
+  })();
+  // 每次这台电脑上报新数据（约 5 分钟一次）再播一遍插入画面。页面在后台时不播。
+  function replayBoot(counts) {
+    if (!bootClosed || document.hidden || !$('boot').hidden) return;
+    var boot = $('boot'), stage = $('plug-stage');
+    stage.setAttribute('data-reset', '');
+    plugStep(0, '插入中', 'INSERTING'); plugRate(0);
+    $('boot-lines').replaceChildren();
+    boot.hidden = false;
+    void boot.offsetWidth;
+    stage.removeAttribute('data-reset');
+    boot.removeAttribute('data-done');
+    bootClosed = false; bootStarted = Date.now();
+    var bad = counts.bad || 0;
+    bootLine('收到本机任务状态', 'SYNC');
+    bootLine('读取自动任务状态', (counts.total || 0) + ' 个');
+    bootLine('系统状态', bad > 0 ? '警报 · ' + bad + ' 个异常' : '全部正常', bad > 0 ? 'bad' : 'ok');
+    runPlug();
+    closeBoot();
+  }
+  bootLine('TASKDECK AUTOMATION TERMINAL', 'BOOT');
+  setTimeout(function () { bootLine('读取本机任务', '……'); }, 250);
+  setTimeout(closeBoot, 9000);
+
+  function renderHero(openCount, progressCount) {
+    applyLocalRepairs();
+    var counts = snapshot.counts || {};
+    var total = counts.total || 0;
+    var bad = counts.bad || 0;
+    // 首页总状态以 snapshot.overall 为准（有任务出错、还有事等你处理时，首页不能写“正常”）。
+    // 只有 state 是 ok 才写“正常”；有任务异常是红色“异常”；没有异常但有事等你处理是黄色“等你”。不正常时把原因一条条列出来。
+    // 旧数据没有 overall：有异常任务或有事等你处理，都不算正常。
+    var overall = snapshot.overall && snapshot.overall.state ? snapshot.overall : null;
+    var waitingCount = counts.waiting || 0;
+    var state = overall ? overall.state : (bad > 0 ? 'bad' : (counts.fixing || 0) > 0 ? 'fixing' : (waitingCount > 0 ? 'waiting' : 'ok'));
+    var reasons = overall && Array.isArray(overall.reasons) ? overall.reasons.filter(function (row) { return row && row.title; }) : [];
+    var taskReasons = reasons.filter(function (row) { return row.kind === 'task'; }).length || bad;
+    var waitReasons = reasons.filter(function (row) { return row.kind === 'waiting'; }).length || waitingCount;
+    var alert = state === 'bad', pending = state === 'waiting', fixing = state === 'fixing';
+    var fixReasons = reasons.filter(function (row) { return row.kind === 'fixing'; }).length || counts.fixing || 0;
+    $('hero').hidden = false;
+    $('hero').setAttribute('data-tone', alert ? 'bad' : (pending || fixing) ? 'warn' : 'ok');
+    $('kinds').replaceChildren.apply($('kinds'), [el('span', { text: '共 ' + total + ' 个任务：' })].concat(kindsLine().map(function (pair, index) {
+      return el('span', { text: (index ? ' · ' : '') + pair[0] }, [el('b', { text: String(pair[1]) })]);
+    })));
+    document.documentElement.setAttribute('data-alert', alert ? 'on' : 'off');
+    $('tc-small').textContent = alert ? '警报' : fixing ? 'Claude 正在修' : pending ? '有事等你处理' : '全部自动化任务';
+    $('tc-big').textContent = alert ? '异常' : fixing ? '维修' : pending ? '等你' : '正常';
+    $('tc-count').textContent = alert ? String(taskReasons).padStart(2, '0') : fixing ? String(fixReasons).padStart(2, '0') : pending ? String(waitReasons).padStart(2, '0') : '';
+    $('tc-en').textContent = alert ? 'EMERGENCY · ' + taskReasons + ' OF ' + total + ' DOWN' + (waitReasons ? ' · ' + waitReasons + ' AWAITING YOU' : '')
+      : fixing ? 'REPAIR IN PROGRESS · ' + fixReasons + ' OF ' + total
+      : pending ? 'AWAITING YOU · ' + waitReasons + (waitReasons === 1 ? ' ITEM' : ' ITEMS') : 'ALL ' + total + ' TASKS NOMINAL';
+    $('tc-line').textContent = overall && overall.headline && state !== 'ok' ? overall.headline
+      : alert ? '有 ' + taskReasons + ' 个任务出问题了，点下面红色的格子查看。' : fixing ? 'Claude 正在修 ' + fixReasons + ' 个任务。' : pending ? '有 ' + waitReasons + ' 件事等你处理。' : total + ' 个任务在运行，没发现异常。';
+    $('hero-why').hidden = state === 'ok' || reasons.length === 0;
+    $('hero-why').replaceChildren.apply($('hero-why'), state === 'ok' ? [] : reasons.map(function (row) {
+      var link = el('a', { href: '#tasks' }, [el('b', { text: String(row.title) }), row.detail ? el('span', { text: String(row.detail) }) : null]);
+      link.addEventListener('click', function (event) { if (jumpTo(row)) event.preventDefault(); });
+      return el('li', { 'data-kind': row.kind === 'waiting' || row.kind === 'fixing' ? 'waiting' : 'task' }, [link]);
+    }));
+
+    var cells = [];
+    (snapshot.projects || []).forEach(function (project) {
+      (project.tasks || []).forEach(function (task) { cells.push({ task: task, project: project, no: String(cells.length + 1).padStart(3, '0') }); });
+    });
+    cells.sort(function (a, b) { return (ORDER[a.task.state] ?? 2) - (ORDER[b.task.state] ?? 2); });
+    var rows = [];
+    for (var index = 0; index < cells.length; index += WALL_ROW) rows.push(cells.slice(index, index + WALL_ROW));
+    $('wall').replaceChildren.apply($('wall'), rows.map(function (row) {
+      return el('div', { class: 'wall-row' }, row.map(function (cell) {
+        var hex = el('button', { class: 'hex', type: 'button', state: cell.task.state, 'data-lit': wallLit ? '1' : '0', style: 'animation-delay:' + (Math.random() * 3.6).toFixed(2) + 's', title: cell.project.name + ' · ' + cell.task.name, 'aria-label': cell.no + ' ' + cell.project.name + ' ' + cell.task.name, text: cell.no });
+        hex.addEventListener('click', function () {
+          opened[cell.project.id] = true;
+          var node = document.querySelector('.project[data-id="' + cell.project.id + '"]');
+          if (node) { node.open = true; node.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        });
+        return hex;
+      }));
+    }));
+
+    lightWall();
+    setTicker(alert, total, bad, openCount, fixing ? fixReasons : 0);
+    if (toneShown !== (alert ? 'bad' : 'ok')) { toneShown = alert ? 'bad' : 'ok'; slam($('tc-big')); slam($('tc-small')); }
+
+    if (!$('stats').firstChild) {
+      $('stats').replaceChildren(
+        stat('quiet', 0, '份每日总结', 'DAILY', '#daily'),
+        stat('quiet', 0, '件事等你办', 'TODO', '#todos')
+      );
+    }
+    var cards = $('stats').children;
+    // 第一格原来是“件事等你回答”，用得太少；换成有几份每日总结。等你回答的事仍在第 02 栏和顶部提示里。
+    var dayCount = (snapshot.recap && Array.isArray(snapshot.recap.days) ? snapshot.recap.days : []).filter(function (day) { return day && day.status === 'ok' && day.summary; }).length;
+    cards[0].setAttribute('data-tone', dayCount > 0 ? 'warn' : 'quiet'); countUp(cards[0].children[1], dayCount);
+    // 第二格原来是“件事正在办”，没什么用；换成今天录音回顾里的待办条数。
+    var todoCount = recapTodoCount();
+    cards[1].setAttribute('data-tone', todoCount > 0 ? 'accent' : 'quiet'); countUp(cards[1].children[1], todoCount);
+  }
+
+  function pendingWaiting() {
+    var items = snapshot && Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
+    return items.filter(function (item) { return item.status === 'open' || item.status === 'answered' || item.status === 'working'; });
+  }
+
+  function renderWaiting() {
+    if (!snapshot) return;
+    // 正在填写补充说明时不重画，免得把你打的字清掉。
+    var active = document.activeElement;
+    var typing = active && active.classList && active.classList.contains('note') ? { id: active.id, value: active.value } : (render.typing || null);
+    render.typing = null;
+    var items = Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
+    var openAll = items.filter(function (item) { return item.status === 'open' && !submitted[item.id]; });
+    var progressAll = items.filter(function (item) { return (item.status === 'open' && submitted[item.id]) || item.status === 'answered' || item.status === 'working'; });
+    var recent = items.filter(function (item) { return item.status === 'done' || item.status === 'withdrawn'; }).reverse();
+    renderHero(openAll.length, progressAll.length);
+    // 能对上任务的，挂到那个任务（或项目）下面；对不上的才留在第 02 栏。
+    var slots = {};
+    Array.prototype.forEach.call(document.querySelectorAll('[data-wait-task]'), function (node) { slots[node.getAttribute('data-wait-task')] = node; node.replaceChildren(); });
+    function attach(item, card) { var slot = item.task && slots[item.task]; if (!slot) return false; slot.appendChild(card(item)); return true; }
+    var open = openAll.filter(function (item) { return !attach(item, openCard); });
+    var progress = progressAll.filter(function (item) { return !attach(item, progressCard); });
+    var attached = openAll.length + progressAll.length - open.length - progress.length;
+    $('waiting-sub').textContent = openAll.length > 0 ? openAll.length + ' 件等你回答' : '';
+    $('waiting-empty').hidden = open.length > 0 || progress.length > 0;
+    $('waiting-empty').textContent = attached > 0 ? '有 ' + attached + ' 件事等你处理，已挂在上面第 01 栏对应的任务下面。' : '现在没有事在等你处理。定时任务遇到要你决定或要你亲手做的事，会挂在对应的任务下面。';
+    $('waiting-open').replaceChildren.apply($('waiting-open'), open.map(openCard));
+    $('h-progress').hidden = progress.length === 0;
+    $('waiting-progress').replaceChildren.apply($('waiting-progress'), progress.map(progressCard));
+    $('recent-sum').textContent = recent.length ? recent.length + ' 件' : '没有';
+    $('waiting-recent').replaceChildren.apply($('waiting-recent'), recent.map(closedCard));
+    if (typing) { var box = document.getElementById(typing.id); if (box) { box.value = typing.value; box.focus(); } }
+  }
+
+  function fail(message) {
+    if (snapshot) return;
+    bootLine('读取自动任务状态', '失败', 'bad');
+    closeBoot();
+    $('fresh').textContent = '没有读到状态';
+    $('empty').hidden = false;
+    $('empty').textContent = message;
+  }
+
+  // 工卡上的“本次登入”时间。头像和名字由程序按设置填进来。
+  function showBadge() {
+    $('badge-since').textContent = '本次登入 ' + new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+  }
+
+  var start = function () {
+    showBadge();
+    $('today-more').addEventListener('click', function () { todayAll = !todayAll; if (snapshot) renderToday(); });
+    var timer = setTimeout(function () { fail('10 秒内没有读到状态。请确认你是用自己的 Claude 账号登录后打开这个页面，然后刷新一次。'); }, 10000);
+    var ready = window.claude && typeof window.claude.use === 'function' ? window.claude.use('db') : Promise.resolve(null);
+    ready.then(function (db) {
+      if (!db) { clearTimeout(timer); fail('这个页面现在读不到数据。请用自己的 Claude 账号登录后再打开。'); return; }
+      database = db;
+      db.collection('requests').onSnapshot(function (snap) {
+        requested = {};
+        snap.docs.forEach(function (doc) { var data = doc.data(); if (data && data.task_id && data.action) requested[doc.id] = data; });
+        render();
+      }, function () {});
+      db.collection('answers').onSnapshot(function (snap) {
+        submitted = {};
+        snap.docs.forEach(function (doc) { var data = doc.data(); if (data && data.key) submitted[doc.id] = data; });
+        renderWaiting();
+      }, function () {});
+      db.doc('status/current').onSnapshot(function (snap) {
+        clearTimeout(timer);
+        if (!snap.exists) { fail('还没有读到任务状态；读到后这里会列出全部自动任务。'); return; }
+        var before = snapshot && snapshot.checked_at;
+        snapshot = snap.data();
+        render();
+        renderToday();
+        renderRecap();
+        if (before && snapshot.checked_at && snapshot.checked_at !== before) replayBoot(snapshot.counts || {});
+      }, function (error) { clearTimeout(timer); fail('读取状态失败（' + (error && error.code ? error.code : '未知原因') + '）。刷新一次；还不行就告诉 Claude。'); });
+    }).catch(function () { clearTimeout(timer); fail('读取状态失败。刷新一次；还不行就告诉 Claude。'); });
+    setInterval(renderFreshness, 30000);
+    setInterval(renderSync, 1000);
+  };
+  start();
+})();
+</script>

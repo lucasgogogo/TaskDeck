@@ -1,0 +1,232 @@
+{
+ "schema_version": 1,
+ "checked_at": "2026-01-01T12:00:00.000Z",
+ "timezone": "local",
+ "machine": "sample",
+ "counts": {},
+ "requests": [],
+ "today": [],
+ "recap": null,
+ "unregistered": [],
+ "projects": [
+  {
+   "id": "backup",
+   "name": "备份",
+   "goal": "样例项目",
+   "state": "ok",
+   "paused_count": 0,
+   "tasks": [
+    {
+     "id": "backup-0",
+     "name": "每晚备份照片",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "backup-1",
+     "name": "每周备份文档",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "backup-2",
+     "name": "同步到外置硬盘",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    }
+   ]
+  },
+  {
+   "id": "reports",
+   "name": "日报和周报",
+   "goal": "样例项目",
+   "state": "ok",
+   "paused_count": 0,
+   "tasks": [
+    {
+     "id": "reports-0",
+     "name": "生成日报",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "reports-1",
+     "name": "生成周报",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "reports-2",
+     "name": "发周报邮件",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "reports-3",
+     "name": "整理收件箱",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    }
+   ]
+  },
+  {
+   "id": "site",
+   "name": "个人网站",
+   "goal": "样例项目",
+   "state": "ok",
+   "paused_count": 0,
+   "tasks": [
+    {
+     "id": "site-0",
+     "name": "检查网站能否打开",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "site-1",
+     "name": "更新博客列表",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "site-2",
+     "name": "压缩新图片",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    }
+   ]
+  },
+  {
+   "id": "housekeeping",
+   "name": "电脑维护",
+   "goal": "样例项目",
+   "state": "ok",
+   "paused_count": 0,
+   "tasks": [
+    {
+     "id": "housekeeping-0",
+     "name": "清理下载文件夹",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "housekeeping-1",
+     "name": "检查磁盘空间",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    },
+    {
+     "id": "housekeeping-2",
+     "name": "更新常用软件",
+     "kind": "本机定时任务",
+     "schedule": "每天 08:00",
+     "state": "ok",
+     "running_now": false,
+     "detail": "上次运行成功（样例）",
+     "can_pause": true,
+     "can_rerun": true,
+     "can_fix": true,
+     "paused": false,
+     "paused_at": null
+    }
+   ]
+  }
+ ],
+ "waiting": []
+}
