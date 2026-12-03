@@ -38,7 +38,7 @@ final class SetupController: NSObject, WKScriptMessageHandler, NSWindowDelegate 
                                       "avatar": avatarPath.flatMap { SetupController.dataURL($0) } ?? "",
                                       "mic": SetupController.micState(), "whisper": SetupController.whisperState(), "mailAccount": config.mailAccount ?? "", "mailMode": config.mailMode ?? "important",
                                       "tested": tested.filter { $0.value }.map { $0.key },
-                                      "skin": config.skin ?? DeckDesign.defaultSkin,
+                                      "skin": config.skin ?? DeckDesign.defaultSkin, "settings": config.setupDone == true,
                                       "skins": DeckDesign.allSkins().map { ["id": $0.id, "name": $0.name, "note": $0.note, "look": DeckDesign.look($0.id), "preview": SetupController.preview($0.id)] }]
         let json = (try? JSONSerialization.data(withJSONObject: initial)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         web.loadHTMLString(SetupController.page.replacingOccurrences(of: "__INITIAL__", with: json), baseURL: nil)
@@ -207,6 +207,11 @@ final class SetupController: NSObject, WKScriptMessageHandler, NSWindowDelegate 
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
         case "quit":
             NSApp.terminate(nil)
+        case "cancel":
+            // 装好以后再打开是“设置”：点“取消”只关掉这个框，什么都不改，工卡照常开着。
+            window.orderOut(nil)
+            NSApp.setActivationPolicy(.accessory)
+            onFinish?()
         default: break
         }
     }
@@ -509,7 +514,16 @@ html[data-look="loopy"] .step { border-radius: 26px; }
   }
   $('name').addEventListener('input', check);
   $('photo').addEventListener('click', function () { post({ action: 'photo' }); });
-  $('quit').addEventListener('click', function () { post({ action: 'quit' }); });
+  $('quit').addEventListener('click', function () { post({ action: S.settings ? 'cancel' : 'quit' }); });
+  // 装好以后再打开，这个框就是“设置”：每一项都能改，改完点“保存”；点“取消”什么都不改。
+  if (S.settings) {
+    document.querySelector('.wrap > .code').textContent = 'TASKDECK · SETTINGS / 设置';
+    document.querySelector('.wrap > h1').textContent = '设置';
+    document.querySelector('.wrap > .lead').textContent = '每一项都能改，改完点右下角的“保存”。点左边哪一项就跳到哪一项。';
+    document.querySelector('.side > .code').textContent = 'SETTINGS / 设置';
+    $('quit').textContent = '取消'; $('finish').textContent = '保存';
+    document.querySelector('.side .at small').textContent = '共 8 项';
+  }
   $('finish').addEventListener('click', function () { if (!$('finish').disabled) post({ action: 'finish', name: $('name').value, engine: S.engine, mailAccount: S.mailAccount || '', mailMode: S.mailMode || 'important', skin: S.skin || 'eva' }); });
   // —— 04 自动任务 ——
   window.onTasks = function (groups) {
@@ -622,8 +636,8 @@ html[data-look="loopy"] .step { border-radius: 26px; }
     var states = stepStates(), now = -1;
     states.forEach(function (st, i) { if (now < 0 && st[0] === 'todo') now = i; });
     var done = states.filter(function (st) { return st[0] === 'done'; }).length;
-    $('side-at').textContent = now < 0 ? '可以完成了' : '第 ' + (now + 1) + ' 步';
-    $('side-now').innerHTML = now < 0 ? '必须做的都做完了，点右下角的<b>完成</b>。' : '现在该做：<b>' + esc(STEPS[now]) + '</b>（' + esc(states[now][1]) + '）。已做完 ' + done + ' 步。';
+    $('side-at').textContent = now < 0 ? (S.settings ? '全部设置' : '可以完成了') : '第 ' + (now + 1) + ' 步';
+    $('side-now').innerHTML = now < 0 ? (S.settings ? '点哪一项就跳到哪一项。改完点右下角的<b>保存</b>。' : '必须做的都做完了，点右下角的<b>完成</b>。') : '现在该做：<b>' + esc(STEPS[now]) + '</b>（' + esc(states[now][1]) + '）。已做完 ' + done + ' 步。';
     $('side-bar').innerHTML = states.map(function (st, i) { return '<i data-s="' + (i === now ? 'now' : st[0]) + '"></i>'; }).join('');
     $('side-list').innerHTML = states.map(function (st, i) {
       var s = i === now ? 'now' : st[0], mark = st[0] === 'done' ? '✓ ' : i === now ? '▶ ' : '';

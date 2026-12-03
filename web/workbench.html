@@ -735,6 +735,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
   <section class="block" aria-labelledby="h-waiting" id="waiting">
     <div class="block-head"><span class="sec-no">02</span><h2 id="h-waiting">等你处理</h2><div class="sec-side"><span class="sec-en">AWAITING YOU</span><span class="block-sub num" id="waiting-sub"></span></div></div>
     <div class="notice" data-kind="plain" id="waiting-empty">现在没有事在等你处理。定时任务遇到要你决定或要你亲手做的事，会列在这里。</div>
+    <p class="meta" id="mail-mode" hidden></p>
     <div class="items" id="waiting-open"></div>
     <p class="subhead" id="h-progress" hidden>你已回答，正在办</p>
     <div class="items" id="waiting-progress"></div>
@@ -1464,6 +1465,19 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
   var database = null;
   var submitted = {};   // 事项 id → 已写进数据库的答案
   var choosing = {};    // 事项 id → 你点了但还没确认的选项 key
+  var ignoredNow = {};  // 事项 id → 你刚点了“忽略”（工卡记下后，下次上报里就没有它了）
+  // “等你处理”里的每一件事都能忽略：点了就从这里拿掉，不再提醒。只在工卡自己的窗口里有这个按钮。
+  function ignoreButton(item) {
+    if (!(window.webkit && webkit.messageHandlers && webkit.messageHandlers.taskdeck)) return null;
+    var button = el('button', { class: 'choice', type: 'button', 'data-ignore': '' }, [el('span', { text: '忽略' })]);
+    button.addEventListener('click', function () {
+      ignoredNow[item.id] = true;
+      webkit.messageHandlers.taskdeck.postMessage({ type: 'ignore', id: item.id });
+      flash('已忽略，不再提醒这一件。');
+      render(); renderWaiting();
+    });
+    return button;
+  }
   var sending = {};     // 事项 id → 正在提交
   var failed = {};      // 事项 id → 提交失败的说明
   var bannerTimer = null;
@@ -1507,7 +1521,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
         el('h3', { class: 'item-title', text: item.title }),
         item.detail ? el('p', { class: 'item-detail', text: item.detail, style: 'white-space: pre-line' }) : null,
       ]),
-      el('div', { class: 'choices' }, [button]),
+      el('div', { class: 'choices' }, [button, ignoreButton(item)]),
       canOpen ? null : el('p', { class: 'meta', text: '在工卡自己的窗口里才能用这个按钮：点桌面上的工卡打开。' }),
       foot(item),
     ]);
@@ -1572,7 +1586,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
         button.disabled = !database;
         button.addEventListener('click', function () { choosing[item.id] = option.key; renderWaiting(); });
         return button;
-      })));
+      }).concat([ignoreButton(item)])));
       if (!database) kids.push(el('p', { class: 'meta', text: '现在读不到数据库，暂时不能回答。刷新一次再试。' }));
     }
     kids.push(foot(item));
@@ -2000,7 +2014,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
 
   function pendingWaiting() {
     var items = snapshot && Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
-    return items.filter(function (item) { return item.status === 'open' || item.status === 'answered' || item.status === 'working'; });
+    return items.filter(function (item) { return !ignoredNow[item.id] && (item.status === 'open' || item.status === 'answered' || item.status === 'working'); });
   }
 
   function renderWaiting() {
@@ -2009,7 +2023,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
     var active = document.activeElement;
     var typing = active && active.classList && active.classList.contains('note') ? { id: active.id, value: active.value } : (render.typing || null);
     render.typing = null;
-    var items = Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
+    var items = (Array.isArray(snapshot.waiting) ? snapshot.waiting : []).filter(function (item) { return !ignoredNow[item.id]; });
     var openAll = items.filter(function (item) { return item.status === 'open' && !submitted[item.id]; });
     var progressAll = items.filter(function (item) { return (item.status === 'open' && submitted[item.id]) || item.status === 'answered' || item.status === 'working'; });
     var recent = items.filter(function (item) { return item.status === 'done' || item.status === 'withdrawn'; }).reverse();
@@ -2024,6 +2038,15 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
     $('waiting-sub').textContent = openAll.length > 0 ? openAll.length + ' 件等你回答' : '';
     $('waiting-empty').hidden = open.length > 0 || progress.length > 0;
     $('waiting-empty').textContent = attached > 0 ? '有 ' + attached + ' 件事等你处理，已挂在上面第 01 栏对应的任务下面。' : '现在没有事在等你处理。定时任务遇到要你决定或要你亲手做的事，会挂在对应的任务下面。';
+    // 接了邮箱时写明现在怎么提醒，旁边能直接去改。
+    var mailInfo = snapshot.mail, canSet = Boolean(window.webkit && webkit.messageHandlers && webkit.messageHandlers.taskdeck);
+    $('mail-mode').hidden = !(mailInfo && mailInfo.account);
+    if (mailInfo && mailInfo.account) {
+      var change = el('button', { class: 'act', type: 'button', text: '改提醒方式' });
+      change.hidden = !canSet;
+      change.addEventListener('click', function () { webkit.messageHandlers.taskdeck.postMessage({ type: 'settings' }); });
+      $('mail-mode').replaceChildren(document.createTextNode('邮件提醒（' + mailInfo.account + '）：' + (mailInfo.mode === 'all' ? '每封都提醒' : 'AI 先读一遍，重要的才提醒') + '　'), change);
+    }
     $('waiting-open').replaceChildren.apply($('waiting-open'), open.map(openCard));
     $('h-progress').hidden = progress.length === 0;
     $('waiting-progress').replaceChildren.apply($('waiting-progress'), progress.map(progressCard));

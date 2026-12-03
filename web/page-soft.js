@@ -45,11 +45,48 @@
   css.push('.rail-top { background: var(--panel-2) !important; } .rail-top .rail-tag { background: var(--orange) !important; color: #fff !important; }');
   css.push('.hero::before, .hero::after, .frame::before, .frame::after, .hero-in::before, .hero-in::after, .dr-en, #tc-en, .badge-code { display: none !important; }');
   css.push('.hex { aspect-ratio: 1 / 1; height: auto !important; line-height: 1 !important; display: inline-flex !important; align-items: center; justify-content: center; }');
+  // EVA 自己的东西不带进别的皮肤：英文跑马灯、同步率波形线、英文小标签、闪烁和抖动。
+  css.push('.ticker, .dr-canvas, .sec-en, .readout-code, .stripe { display: none !important; }');
+  css.push('.masthead { border: 0 !important; background: none !important; } .mast-row { border: 0 !important; }');
+  css.push('.tc-big, .readout-number, .hex, .sec-no { animation: none !important; filter: none !important; }');
+  css.push('.tc-big { font-size: clamp(54px, 9vw, 84px) !important; letter-spacing: -0.02em !important; }');
+  css.push('.sec-no { border-radius: 14px !important; color: #fff !important; }');
+  css.push('.rail-top { gap: 12px; } .rail-top .dr-rate { margin-left: auto !important; }');
+  // 任务格子和卡片上是同一个样子：不再是错开的蜂窝，一行行排整齐。
+  css.push('.wall { gap: 8px !important; } .wall-row { margin: 0 !important; gap: 8px !important; }');
+  css.push('.hex { width: 42px !important; height: 42px !important; font-family: var(--cond) !important; font-size: 14px !important; font-weight: 700 !important; box-sizing: border-box; }');
+  css.push('.hex:hover { transform: scale(1.1) !important; }');
+  if (loopy) {
+    // Loopy：白底粉圈粉字，和卡片上的小圆圈一样。
+    css.push('.hex, .hex[data-lit="0"], .hex[data-lit="1"] { background: #fff !important; border: 3px solid #ff9bbb !important; color: #e0356f !important; box-shadow: inset 0 -3px 0 rgba(255,155,187,0.25); }');
+    css.push('.hex[data-state="bad"] { background: #e0356f !important; border-color: #b81f55 !important; color: #fff !important; }');
+    css.push('.hex[data-state="fixing"] { background: #ffe9c7 !important; border-color: #f0a030 !important; color: #a8640a !important; }');
+    css.push('.hex[data-state="partial"] { background: #fff6d6 !important; border-color: #e6c14a !important; color: #8a6a00 !important; }');
+    css.push('.hex[data-state="paused"], .hex[data-state="unknown"] { background: #f3e6ec !important; border: 3px dashed #d9c2cd !important; color: #b79aa8 !important; box-shadow: none; }');
+    css.push('.tc-big { color: #1faa6b !important; } #hero[data-state="bad"] .tc-big, .hero.alert .tc-big { color: var(--red) !important; }');
+    css.push('.loopy-star { position: absolute; right: 6px; top: -6px; width: 150px; height: 150px; object-fit: contain; pointer-events: none; z-index: 2; }');
+    css.push('.readout-number { color: var(--orange) !important; }');
+  } else {
+    // 苹果风：绿色圆角方块白字，和卡片上的一样。
+    css.push('.hex, .hex[data-lit="0"], .hex[data-lit="1"] { background: linear-gradient(180deg, #5fe07f, #34c759) !important; color: #fff !important; box-shadow: 0 2px 5px rgba(52,199,89,0.3), inset 0 1px 0 rgba(255,255,255,0.5); }');
+    css.push('.hex[data-state="bad"] { background: linear-gradient(180deg, #ff6259, #ff3b30) !important; }');
+    css.push('.hex[data-state="fixing"] { background: linear-gradient(180deg, #ffb340, #ff9500) !important; }');
+    css.push('.hex[data-state="partial"] { background: linear-gradient(180deg, #ffd84d, #ffcc00) !important; color: #5c4a00 !important; }');
+    css.push('.hex[data-state="paused"], .hex[data-state="unknown"] { background: linear-gradient(180deg, #c7c7cc, #aeaeb2) !important; box-shadow: none; }');
+  }
   if (D.pageCss) css.push(String(D.pageCss));
   var style = document.createElement('style');
   style.textContent = css.join('\n');
   document.documentElement.appendChild(style);
   document.documentElement.setAttribute('data-skin', D.skin || 'apple');
+  // “OPERATOR · 操作员”只留中文；Loopy 皮肤把 Loopy 请到这一页的右上角（和卡片上是同一张图）。
+  function tidy() {
+    var role = document.querySelector('.badge-role');
+    if (role && /OPERATOR/.test(role.textContent)) role.textContent = '操作员';
+    var body = document.querySelector('.hero-body'), star = D.images && D.images.ok;
+    if (loopy && body && star && !body.querySelector('.loopy-star')) { var img = document.createElement('img'); img.className = 'loopy-star'; img.alt = ''; img.src = star; body.appendChild(img); }
+  }
+  tidy(); document.addEventListener('DOMContentLoaded', tidy);
 
   // 样式里还有一些零散写死的深色底（各种近黑的半透明色），换变量换不干净。这里在页面画好后再扫一遍：
   // 底色还是深色的改成浅色小块，字还是浅色的改成这个皮肤的字色。页面内容一变就再扫一次（最多每半秒一次）。

@@ -1637,10 +1637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         menu.addItem(withTitle: "打开录音文件夹", action: #selector(openRecordings), keyEquivalent: "")
         menu.addItem(withTitle: "重新扫描任务", action: #selector(forceRefresh), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "设置名字…", action: #selector(askName), keyEquivalent: "")
-        menu.addItem(withTitle: "选择头像…", action: #selector(pickAvatar), keyEquivalent: "")
-        menu.addItem(withTitle: "换背后的 AI（现在：\(AI.engine(config.aiEngine)?.name ?? "没选")）…", action: #selector(changeAI), keyEquivalent: "")
-        menu.addItem(withTitle: "改邮箱和提醒方式（现在：\(config.mailAccount ?? "没接")）…", action: #selector(changeAI), keyEquivalent: "")
+        menu.addItem(withTitle: "设置…（名字、照片、AI、录音、邮箱和提醒方式、皮肤）", action: #selector(changeAI), keyEquivalent: ",")
         let (skinMenu, current) = makeSkinMenu()
         let skinItem = NSMenuItem(title: "换皮肤（现在：\(current.name)）", action: nil, keyEquivalent: "")
         skinItem.submenu = skinMenu
@@ -1712,6 +1709,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func handleDeckRequest(_ body: [String: Any]) {
         if (body["type"] as? String) == "reply", let id = body["id"] as? String { openMailReply(id); return }
+        // 点了“忽略”：记下来，马上从手上的数据里拿掉，工卡上的“等你 N”跟着变。
+        if (body["type"] as? String) == "ignore", let id = body["id"] as? String {
+            Ignored.add(id)
+            if let snap = (try? JSONSerialization.jsonObject(with: Data(cachedScan.utf8))) as? [String: Any],
+               let text = (try? JSONSerialization.data(withJSONObject: Ignored.filter(snap))).flatMap({ String(data: $0, encoding: .utf8) }) { cachedScan = text }
+            refresh(); return
+        }
+        if (body["type"] as? String) == "settings" { changeAI(); return }
         guard config.statusFile == nil, let engine = config.aiEngine, (body["type"] as? String) == "request",
               let id = body["id"] as? String, let data = body["data"] as? [String: Any], (data["action"] as? String) == "fix",
               let taskId = data["task_id"] as? String,
@@ -1725,7 +1730,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func currentSnapshot() -> String {
-        if let path = config.statusFile, let text = try? String(contentsOfFile: expand(path), encoding: .utf8) { return text }
+        if let path = config.statusFile, let text = try? String(contentsOfFile: expand(path), encoding: .utf8) {
+            // 接现成状态文件时，点过“忽略”的事同样不再列出来。
+            if !Ignored.load().isEmpty, let snap = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+               let out = (try? JSONSerialization.data(withJSONObject: Ignored.filter(snap))).flatMap({ String(data: $0, encoding: .utf8) }) { return out }
+            return text
+        }
         // 扫描要读 Codex（启动 codex app-server）等，可能要十几秒，放到后台，扫完再推一次。
         if !scanning && (Date().timeIntervalSince(lastScan) > 290 || cachedScan.isEmpty || scanWanted) {
             scanning = true; scanWanted = false; lastScan = Date()
@@ -1734,6 +1744,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 var snap = Scanner.snapshot()
                 if let engine, let name = AI.engine(engine)?.name { snap = Scanner.withRepairs(snap, aiName: name) }
                 snap = Mail.merge(snap, account: mailAccount)
+                snap = Ignored.filter(snap)
                 snap["recap"] = Recap.board(recap)
                 let text = (try? JSONSerialization.data(withJSONObject: snap)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 DispatchQueue.main.async { guard let self else { return }; self.scanning = false; if !text.isEmpty { self.cachedScan = text; self.refresh() } }

@@ -277,7 +277,7 @@ enum Mail {
         var snap = snap
         snap["waiting"] = ((snap["waiting"] as? [[String: Any]]) ?? []) + items
         if var counts = snap["counts"] as? [String: Any] { counts["waiting"] = ((counts["waiting"] as? Int) ?? 0) + items.count; snap["counts"] = counts }
-        snap["mail"] = ["account": account, "checked_at": state["checked_at"] ?? NSNull(), "problem": state["problem"] ?? NSNull()]
+        snap["mail"] = ["account": account, "mode": state["mode"] ?? NSNull(), "checked_at": state["checked_at"] ?? NSNull(), "problem": state["problem"] ?? NSNull()]
         return snap
     }
 
@@ -328,6 +328,32 @@ enum Mail {
         }
         if let dry { try? ("terminal " + command + "\n" + note).write(toFile: dry, atomically: true, encoding: .utf8); return }
         Terminal.open(command, title: title ?? "去 \(engine?.name ?? "AI") 回邮件", before: note)
+    }
+}
+
+// “等你处理”里被点了“忽略”的事：记下它的 id，以后不再列出来、不再算进“等你 N”。
+enum Ignored {
+    static var fileURL: URL { supportDir.appendingPathComponent("ignored.json") }
+    static func load() -> [String: String] {
+        guard let data = try? Data(contentsOf: fileURL), let object = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
+        return object
+    }
+    static func add(_ id: String) {
+        var all = load()
+        all[id] = ISO8601DateFormatter().string(from: Date())
+        // 只留最近 2000 条，免得文件一直长。
+        if all.count > 2000 { all = Dictionary(uniqueKeysWithValues: all.sorted { $0.value > $1.value }.prefix(2000).map { ($0.key, $0.value) }) }
+        Mail.saveJSON(all, to: fileURL)
+    }
+    static func filter(_ snap: [String: Any]) -> [String: Any] {
+        let ignored = load()
+        guard !ignored.isEmpty, let waiting = snap["waiting"] as? [[String: Any]] else { return snap }
+        let kept = waiting.filter { ignored[($0["id"] as? String) ?? ""] == nil }
+        guard kept.count != waiting.count else { return snap }
+        var snap = snap
+        snap["waiting"] = kept
+        if var counts = snap["counts"] as? [String: Any] { counts["waiting"] = max(0, ((counts["waiting"] as? Int) ?? 0) - (waiting.count - kept.count)); snap["counts"] = counts }
+        return snap
     }
 }
 
