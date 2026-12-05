@@ -1130,6 +1130,7 @@ final class MemoTab: NSView {
 
 final class DeckWebView: WKWebView {
     var onClick: (() -> Void)?
+    var onWaiting: (() -> Void)?
     var onNotebook: (() -> Void)?
     var onRecord: (() -> Void)?
     var onDuty: (() -> Void)?
@@ -1157,7 +1158,7 @@ final class DeckWebView: WKWebView {
         let point = convert(event.locationInWindow, from: nil)
         let top = isFlipped ? point.y : bounds.height - point.y
         let zoom = pageZoom
-        evaluateJavaScript("(function(){return window.__deckHit?window.__deckHit(\(point.x / zoom),\(top / zoom)):''})()||(function(){var X=\(point.x / zoom),Y=\(top / zoom);var e=document.elementFromPoint(X,Y);if(!e||!e.closest)return '';return e.closest('.deck-rec,.mq-head')?'rec':(e.closest('.deck-notebook')?'notebook':(e.closest('.deck-todo')?'todo':(e.closest('.deck-recap')?'recap':(e.closest('.deck-daily')?'daily':(e.closest('.deck-meeting')?'meeting':(document.elementsFromPoint(X,Y).some(function(n){return n.closest&&n.closest('#wall,.badge-photo,.s-tasks,.s-ava')})?'full':''))))))})()") { [weak self] value, _ in
+        evaluateJavaScript("(function(){return window.__deckHit?window.__deckHit(\(point.x / zoom),\(top / zoom)):''})()||(function(){var X=\(point.x / zoom),Y=\(top / zoom);var e=document.elementFromPoint(X,Y);if(!e||!e.closest)return '';return e.closest('.deck-rec,.mq-head')?'rec':(e.closest('.deck-notebook')?'notebook':(e.closest('.deck-todo')?'todo':(e.closest('.deck-recap')?'recap':(e.closest('.deck-daily')?'daily':(e.closest('.deck-meeting')?'meeting':(document.elementsFromPoint(X,Y).some(function(n){return n.closest&&n.closest('#wall,.badge-photo,.s-tasks,.s-ava')})?'full':(document.elementsFromPoint(X,Y).some(function(n){return n.closest&&n.closest('.s-status,.title-card,.deck-why')})?(function(){var b=document.getElementById('tc-big');b=b?b.textContent.trim():'';return b==='等你'?'wait':(b==='正常'||!b?'':'full')})():'')))))))})()") { [weak self] value, _ in
             switch value as? String {
             case "duty": self?.onDuty?()
             case "rec": self?.onRecord?()
@@ -1167,6 +1168,7 @@ final class DeckWebView: WKWebView {
             case "daily": self?.onDaily?()
             case "meeting": self?.onMeeting?()
             case "full": self?.onClick?()
+            case "wait": self?.onWaiting?()
             default: break
             }
         }
@@ -1371,6 +1373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         deckWindow.delegate = self
         deckView = makeWebView(deck: true) as? DeckWebView
         deckView.onClick = { [weak self] in self?.openFull() }
+        // 卡片上那块状态写着“N 件事等你处理”时，点它直接到完整页面里等你处理的那一件。
+        deckView.onWaiting = { [weak self] in self?.openFull(); self?.showWaiting(tries: 12) }
         deckView.onNotebook = { [weak self] in self?.openNotebook() }
         deckView.onRecord = { [weak self] in self?.toggleRecording() }
         deckView.onDuty = { [weak self] in self?.toggleDuty() }
@@ -3161,6 +3165,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         NSApp.activate(ignoringOtherApps: true)
         fullWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // 把完整页面滚到第一件还在等的事，展开它所在的项目，闪一下。页面刚打开时内容还没画完、位置会变，所以隔半秒再对一次，连续对准几次才停。
+    func showWaiting(tries: Int, settled: Int = 0) {
+        fullView?.evaluateJavaScript("(function(){var all=Array.prototype.slice.call(document.querySelectorAll('article.item[data-wait-id][data-status=\"open\"], #waiting-open > *'));if(!all.length)return false;all.forEach(function(n){var p=n.closest('details');if(p&&!p.open)p.open=true});var e=all.filter(function(n){return n.getClientRects().length>0})[0];if(!e)return false;e.scrollIntoView({block:'center'});if(!e.classList.contains('flash')){e.classList.add('flash');setTimeout(function(){e.classList.remove('flash')},2400)}return true})()") { [weak self] value, _ in
+            let found = (value as? Bool) == true
+            if tries <= 1 || (found && settled >= 3) { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.showWaiting(tries: tries - 1, settled: found ? settled + 1 : 0) }
+        }
     }
 
     @objc func forceRefresh() { lastScan = .distantPast; scanWanted = true; checkMail(); refresh(force: true) }
