@@ -331,19 +331,27 @@ enum Mail {
     }
 }
 
-// “等你处理”里被点了“忽略”的事：记下它的 id，以后不再列出来、不再算进“等你 N”。
+// “等你处理”里被忽略或标为完成的事，沿用本机已有的事项登记。
 enum Ignored {
     static var fileURL: URL { supportDir.appendingPathComponent("ignored.json") }
     static func load() -> [String: String] {
         guard let data = try? Data(contentsOf: fileURL), let object = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return [:] }
         return object
     }
-    static func add(_ id: String) {
-        var all = load()
-        all[id] = ISO8601DateFormatter().string(from: Date())
+    static func add(_ id: String, action: String) throws {
+        var all: [String: String]
+        do {
+            all = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: fileURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            all = [:]
+        }
+        if all[id] != nil { return }
+        all[id] = ISO8601DateFormatter().string(from: Date()) + " " + action
         // 只留最近 2000 条，免得文件一直长。
         if all.count > 2000 { all = Dictionary(uniqueKeysWithValues: all.sorted { $0.value > $1.value }.prefix(2000).map { ($0.key, $0.value) }) }
-        Mail.saveJSON(all, to: fileURL)
+        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        try JSONEncoder().encode(all).write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
     static func filter(_ snap: [String: Any]) -> [String: Any] {
         let ignored = load()
@@ -352,7 +360,26 @@ enum Ignored {
         guard kept.count != waiting.count else { return snap }
         var snap = snap
         snap["waiting"] = kept
-        if var counts = snap["counts"] as? [String: Any] { counts["waiting"] = max(0, ((counts["waiting"] as? Int) ?? 0) - (waiting.count - kept.count)); snap["counts"] = counts }
+        let open = kept.filter { ($0["status"] as? String) == "open" }
+        var counts = snap["counts"] as? [String: Any] ?? [:]
+        counts["waiting"] = open.count
+        snap["counts"] = counts
+        if var overall = snap["overall"] as? [String: Any] {
+            let reasons = (overall["reasons"] as? [[String: Any]] ?? []).filter { ($0["kind"] as? String) != "waiting" }
+            let newWaiting = open.map { item -> [String: Any] in
+                ["kind": "waiting", "item_id": item["id"] ?? "", "task_id": item["task"] ?? "",
+                 "title": item["title"] ?? "", "detail": item["detail"] ?? ""]
+            }
+            overall["reasons"] = reasons + newWaiting
+            if (overall["state"] as? String) == "waiting" {
+                overall["state"] = open.isEmpty ? "ok" : "waiting"
+                overall["headline"] = open.isEmpty ? "全部正常" : "有 \(open.count) 件事等你处理。"
+            } else {
+                // 等待事项减少时，保留任务本身的异常或维修状态。
+                overall.removeValue(forKey: "headline")
+            }
+            snap["overall"] = overall
+        }
         return snap
     }
 }

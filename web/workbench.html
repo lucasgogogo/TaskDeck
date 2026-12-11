@@ -1465,18 +1465,28 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
   var database = null;
   var submitted = {};   // 事项 id → 已写进数据库的答案
   var choosing = {};    // 事项 id → 你点了但还没确认的选项 key
-  var ignoredNow = {};  // 事项 id → 你刚点了“忽略”（工卡记下后，下次上报里就没有它了）
-  // “等你处理”里的每一件事都能忽略：点了就从这里拿掉，不再提醒。只在工卡自己的窗口里有这个按钮。
-  function ignoreButton(item) {
-    if (!(window.webkit && webkit.messageHandlers && webkit.messageHandlers.taskdeck)) return null;
-    var button = el('button', { class: 'choice', type: 'button', 'data-ignore': '' }, [el('span', { text: '忽略' })]);
+  var closing = new Set();
+  var waitingActions = window.webkit && webkit.messageHandlers && webkit.messageHandlers.taskdeckWaiting;
+  function waitingButton(item, action, label) {
+    var button = el('button', { class: 'choice', type: 'button' }, [el('span', { text: label })]);
+    button.disabled = closing.has(item.id);
     button.addEventListener('click', function () {
-      ignoredNow[item.id] = true;
-      webkit.messageHandlers.taskdeck.postMessage({ type: 'ignore', id: item.id });
-      flash('已忽略，不再提醒这一件。');
-      render(); renderWaiting();
+      if (closing.has(item.id)) return;
+      closing.add(item.id);
+      renderWaiting();
+      waitingActions.postMessage({ id: item.id, action: action }).then(function () {
+        flash(action === 'done' ? '已标为完成。' : '已忽略。');
+      }).catch(function () {
+        flash('没有保存，事项仍在列表里。请再试一次。');
+      }).finally(function () {
+        closing.delete(item.id);
+        renderWaiting();
+      });
     });
     return button;
+  }
+  function localWaitingButtons(item) {
+    return waitingActions ? [waitingButton(item, 'done', '标为已完成'), waitingButton(item, 'ignore', '忽略')] : [];
   }
   var sending = {};     // 事项 id → 正在提交
   var failed = {};      // 事项 id → 提交失败的说明
@@ -1521,7 +1531,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
         el('h3', { class: 'item-title', text: item.title }),
         item.detail ? el('p', { class: 'item-detail', text: item.detail, style: 'white-space: pre-line' }) : null,
       ]),
-      el('div', { class: 'choices' }, [button, ignoreButton(item)]),
+      el('div', { class: 'choices' }, [button].concat(localWaitingButtons(item))),
       canOpen ? null : el('p', { class: 'meta', text: '在工卡自己的窗口里才能用这个按钮：点桌面上的工卡打开。' }),
       foot(item),
     ]);
@@ -1566,7 +1576,9 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
         item.detail ? el('p', { class: 'item-detail', text: item.detail }) : null,
       ]),
     ];
-    if (choosing[item.id]) {
+    if (waitingActions) {
+      kids.push(el('div', { class: 'choices' }, localWaitingButtons(item)));
+    } else if (choosing[item.id]) {
       var chosen = item.options.find(function (option) { return option.key === choosing[item.id]; });
       var confirmButton = el('button', { class: 'act', 'data-primary': '', type: 'button', text: sending[item.id] ? '正在提交…' : '确认提交' });
       var backButton = el('button', { class: 'act', type: 'button', text: '改选' });
@@ -1586,7 +1598,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
         button.disabled = !database;
         button.addEventListener('click', function () { choosing[item.id] = option.key; renderWaiting(); });
         return button;
-      }).concat([ignoreButton(item)])));
+      })));
       if (!database) kids.push(el('p', { class: 'meta', text: '现在读不到数据库，暂时不能回答。刷新一次再试。' }));
     }
     kids.push(foot(item));
@@ -2014,7 +2026,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
 
   function pendingWaiting() {
     var items = snapshot && Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
-    return items.filter(function (item) { return !ignoredNow[item.id] && (item.status === 'open' || item.status === 'answered' || item.status === 'working'); });
+    return items.filter(function (item) { return item.status === 'open' || item.status === 'answered' || item.status === 'working'; });
   }
 
   function renderWaiting() {
@@ -2023,7 +2035,7 @@ footer { color: var(--faint); font-size: 12px; border-top: 1px solid var(--orang
     var active = document.activeElement;
     var typing = active && active.classList && active.classList.contains('note') ? { id: active.id, value: active.value } : (render.typing || null);
     render.typing = null;
-    var items = (Array.isArray(snapshot.waiting) ? snapshot.waiting : []).filter(function (item) { return !ignoredNow[item.id]; });
+    var items = Array.isArray(snapshot.waiting) ? snapshot.waiting : [];
     var openAll = items.filter(function (item) { return item.status === 'open' && !submitted[item.id]; });
     var progressAll = items.filter(function (item) { return (item.status === 'open' && submitted[item.id]) || item.status === 'answered' || item.status === 'working'; });
     var recent = items.filter(function (item) { return item.status === 'done' || item.status === 'withdrawn'; }).reverse();

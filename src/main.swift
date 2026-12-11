@@ -1252,7 +1252,7 @@ final class PinView: NSView {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSTextViewDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate, NSTextViewDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     var config = Config.load()
     var setup: SetupController?
     var deckWindow: NSWindow!
@@ -1281,6 +1281,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var lastScan = Date.distantPast
     var cachedScan = ""
     var scanning = false, scanWanted = false
+    var statusDirectoryWatcher: DispatchSourceFileSystemObject?
+    var statusWatcher: DispatchSourceFileSystemObject?
+    var watchedStatusURL: URL?
+    var lastExternalStatus: [String: Any]?
     let pageURL = Bundle.main.url(forResource: "workbench", withExtension: "html")!
 
     // 网页原本从 Claude 的数据库读数据；这里换成由本程序直接塞数据进去，写入一律拒绝（本机版只看不改）。
@@ -1310,6 +1314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.userContentController.add(self, name: "taskdeck")
+        if !deck { configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "taskdeckWaiting") }
         if !deck, design.layer == "soft" {
             configuration.userContentController.addUserScript(WKUserScript(source: "window.DECK_DESIGN = \(design.json);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
             configuration.userContentController.addUserScript(WKUserScript(source: pageSoftScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -1713,13 +1718,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     func handleDeckRequest(_ body: [String: Any]) {
         if (body["type"] as? String) == "reply", let id = body["id"] as? String { openMailReply(id); return }
-        // 点了“忽略”：记下来，马上从手上的数据里拿掉，工卡上的“等你 N”跟着变。
-        if (body["type"] as? String) == "ignore", let id = body["id"] as? String {
-            Ignored.add(id)
-            if let snap = (try? JSONSerialization.jsonObject(with: Data(cachedScan.utf8))) as? [String: Any],
-               let text = (try? JSONSerialization.data(withJSONObject: Ignored.filter(snap))).flatMap({ String(data: $0, encoding: .utf8) }) { cachedScan = text }
-            refresh(); return
-        }
         if (body["type"] as? String) == "settings" { changeAI(); return }
         guard config.statusFile == nil, let engine = config.aiEngine, (body["type"] as? String) == "request",
               let id = body["id"] as? String, let data = body["data"] as? [String: Any], (data["action"] as? String) == "fix",
@@ -1733,12 +1731,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         scanWanted = true; refresh(force: true)
     }
 
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.name == "taskdeckWaiting", message.frameInfo.isMainFrame, message.webView === fullView,
+              let body = message.body as? [String: Any], let id = body["id"] as? String, !id.isEmpty,
+              let action = body["action"] as? String, action == "ignore" || action == "done" else {
+            replyHandler(nil, "没有读到可处理的事项。"); return
+        }
+        do {
+            try Ignored.add(id, action: action)
+            refresh()
+            replyHandler(true, nil)
+        } catch {
+            replyHandler(nil, "没有保存，事项仍在列表里。请再试一次。")
+        }
+    }
+
+    // 同时监听文件和父文件夹，原地改写和原子替换都能看到。
+    func watchStatusFile() {
+        let url = config.statusFile.map { URL(fileURLWithPath: expand($0)) }
+        if url != watchedStatusURL {
+            statusDirectoryWatcher?.cancel()
+            statusDirectoryWatcher = nil
+            statusWatcher?.cancel()
+            statusWatcher = nil
+            watchedStatusURL = url
+            lastExternalStatus = nil
+        }
+        guard let url else { return }
+        let replaced: DispatchSource.FileSystemEvent = [.rename, .delete]
+        if statusDirectoryWatcher == nil {
+            statusDirectoryWatcher = watchChanges(at: url.deletingLastPathComponent()) { [weak self] in
+                guard let self else { return }
+                if let events = self.statusDirectoryWatcher?.data, !events.intersection(replaced).isEmpty {
+                    self.statusDirectoryWatcher?.cancel()
+                    self.statusDirectoryWatcher = nil
+                    self.statusWatcher?.cancel()
+                    self.statusWatcher = nil
+                }
+                self.refresh()
+            }
+        }
+        if statusWatcher == nil {
+            statusWatcher = watchChanges(at: url) { [weak self] in
+                guard let self else { return }
+                if let events = self.statusWatcher?.data, !events.intersection(replaced).isEmpty {
+                    self.statusWatcher?.cancel()
+                    self.statusWatcher = nil
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    func watchChanges(at url: URL, onChange: @escaping () -> Void) -> DispatchSourceFileSystemObject? {
+        let fd = open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        watcher.setEventHandler(handler: onChange)
+        watcher.setCancelHandler { close(fd) }
+        watcher.resume()
+        return watcher
+    }
+
+    func visibleSnapshot(_ snap: [String: Any]) -> String {
+        let filtered = Ignored.filter(snap)
+        return (try? JSONSerialization.data(withJSONObject: filtered, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? lastPushed
+    }
+
     func currentSnapshot() -> String {
-        if let path = config.statusFile, let text = try? String(contentsOfFile: expand(path), encoding: .utf8) {
-            // 接现成状态文件时，点过“忽略”的事同样不再列出来。
-            if !Ignored.load().isEmpty, let snap = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-               let out = (try? JSONSerialization.data(withJSONObject: Ignored.filter(snap))).flatMap({ String(data: $0, encoding: .utf8) }) { return out }
-            return text
+        if let path = config.statusFile {
+            if let data = try? Data(contentsOf: URL(fileURLWithPath: expand(path))),
+               let snap = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+               snap["projects"] is [[String: Any]] {
+                lastExternalStatus = snap
+            }
+            return lastExternalStatus.map(visibleSnapshot) ?? ""
         }
         // 扫描要读 Codex（启动 codex app-server）等，可能要十几秒，放到后台，扫完再推一次。
         if !scanning && (Date().timeIntervalSince(lastScan) > 290 || cachedScan.isEmpty || scanWanted) {
@@ -1748,13 +1815,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 var snap = Scanner.snapshot()
                 if let engine, let name = AI.engine(engine)?.name { snap = Scanner.withRepairs(snap, aiName: name) }
                 snap = Mail.merge(snap, account: mailAccount)
-                snap = Ignored.filter(snap)
                 snap["recap"] = Recap.board(recap)
                 let text = (try? JSONSerialization.data(withJSONObject: snap)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 DispatchQueue.main.async { guard let self else { return }; self.scanning = false; if !text.isEmpty { self.cachedScan = text; self.refresh() } }
             }
         }
-        return cachedScan
+        guard let snap = (try? JSONSerialization.jsonObject(with: Data(cachedScan.utf8))) as? [String: Any] else { return cachedScan }
+        return visibleSnapshot(snap)
     }
 
     func operatorScript() -> String {
@@ -1782,6 +1849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     func refresh(force: Bool = false) {
+        watchStatusFile()
         pushMeetingState()
         let snapshot = currentSnapshot()
         if snapshot == lastPushed && !force { return }
