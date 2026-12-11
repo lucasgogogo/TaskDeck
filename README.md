@@ -1,6 +1,17 @@
-# TaskDeck 工卡（Mac 版）
+# TaskDeck 工卡（Mac 与 Windows）
 
-一张钉在 Mac 桌面上的小卡片，一眼看出这台电脑上的自动任务是不是都在正常跑。哪个任务出错，整张卡变红；点一下，可以叫你自己的 AI 在后台去修。
+一张钉在桌面上的小卡片，一眼看出这台电脑上的自动任务是不是都在正常跑。哪个任务出错，整张卡变红；点一下，可以叫你自己的 AI 在后台去修。Mac 与 Windows 的源码、安装包都在这个仓库。
+
+## 下载：先看你用的电脑
+
+| 系统 | 下载文件 | 安装方法 |
+| --- | --- | --- |
+| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.0.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-Setup-0.2.0.exe) | 双击安装程序，按提示安装；程序自带 .NET 8 运行库。 |
+| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
+
+Windows 也可下载 [压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-Windows-0.2.0.zip)，解压后双击“安装.bat”；这条方式要求电脑已安装 .NET 8 桌面运行库。以后更新请查看[最新版本的下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)。Windows 源码和构建说明在 [windows/README.md](windows/README.md)，Mac 源码在 `src/`。
+
+Windows 版读取 Windows 计划任务、Claude 定时任务和 Codex 自动任务；邮件对接经典 Outlook。下面的 Mac 功能说明中涉及“邮件”App、Homebrew、macOS 菜单栏等内容，仅适用于 Mac。
 
 <img src="docs/screenshot.png" width="320" alt="TaskDeck 工卡：13 个任务里有 1 个出错，整张卡变成红色">
 
@@ -21,7 +32,7 @@
 - **总结和纪要可以删。** 每日总结板上，每一天右上角有个 ✕，展开后每条重点后面也有一个；会议纪要板上每份右上角有一个。点一下就删，不弹确认，删了不能恢复，也不会再自动写回来。整天删掉时，那一天的每小时回顾（连同文字稿）也一起删，那一天剩下的录音不再转文字；录音文件本身和那一天的会议纪要不动，会议纪要要在它自己那格删。
 - **数据存在本机。** 工卡自己不联网，也不读任何密码或令牌。交给你选的那家 AI 的只有三样：你点“叫 AI 来修”时出错任务的信息、选了“AI 先读一遍”时新邮件的开头、录音转出来的文字稿。声音本身不出这台电脑。
 
-## 安装
+## Mac 安装
 
 这是 Mac 版，只能装在 Mac 上：需要 macOS 13 或更新版本，苹果芯片和英特尔芯片都可以。
 

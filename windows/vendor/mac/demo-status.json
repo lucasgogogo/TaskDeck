@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "checked_at": "2026-11-22T14:00:00Z",
+  "checked_at_toronto": "2026-11-22 09:00",
+  "timezone": "America/Toronto",
+  "machine": "DEMO-PC",
+  "counts": {
+    "total": 4,
+    "ok": 3,
+    "bad": 1,
+    "unknown": 0,
+    "waiting": 1,
+    "unregistered": 0,
+    "paused": 0,
+    "fixing": 0,
+    "by_kind": {
+      "本机定时任务": 3,
+      "Claude 定时任务": 1,
+      "Google 小脚本": 0
+    }
+  },
+  "overall": {
+    "state": "bad",
+    "headline": "1 个异常",
+    "reasons": [
+      "示例任务 C 上次运行失败"
+    ]
+  },
+  "requests": [],
+  "today": [
+    {
+      "at": "08:00",
+      "task_id": "demo-a",
+      "task_name": "示例任务 A",
+      "tone": "ok",
+      "title": "运行完成",
+      "detail": "示例"
+    }
+  ],
+  "recap": {
+    "schema_version": 1,
+    "generated_at": "2026-11-22T14:00:00Z",
+    "time_zone": "America/Toronto",
+    "date": "2026-11-22",
+    "hours": [
+      {
+        "hour": "08",
+        "from": "08:00",
+        "to": "09:00",
+        "status": "ok",
+        "recorded_minutes": 30,
+        "summary": "示例：这一小时在整理表格。",
+        "density": "normal",
+        "notes": [
+          "示例重点"
+        ],
+        "todos": [
+          {
+            "who": "我",
+            "what": "示例待办",
+            "when": "今天"
+          }
+        ],
+        "summarized_at": "2026-11-22T13:05:00Z"
+      }
+    ],
+    "manual": [],
+    "attendance": [
+      {
+        "date": "2026-11-22",
+        "segments": [
+          {
+            "from": "08:30",
+            "to": null,
+            "missing": false
+          }
+        ],
+        "minutes": 0,
+        "missing": false
+      }
+    ],
+    "days": [
+      {
+        "date": "2026-11-21",
+        "status": "ok",
+        "summary": "示例：昨天的一句话总结。",
+        "notes": [
+          "示例重点"
+        ],
+        "hours": [
+          "10"
+        ],
+        "generated_at": "2026-11-21T23:00:00-05:00"
+      }
+    ]
+  },
+  "unregistered": [],
+  "projects": [
+    {
+      "id": "demo",
+      "name": "示例项目",
+      "goal": "演示",
+      "state": "bad",
+      "paused_count": 0,
+      "tasks": [
+        {
+          "id": "demo-a",
+          "name": "示例任务 A",
+          "kind": "本机定时任务",
+          "schedule": "每天 08:00",
+          "state": "ok",
+          "running_now": false,
+          "detail": "示例任务",
+          "can_pause": true,
+          "can_rerun": true,
+          "can_fix": false,
+          "paused": false,
+          "paused_at": null
+        },
+        {
+          "id": "demo-b",
+          "name": "示例任务 B",
+          "kind": "本机定时任务",
+          "schedule": "每天 08:00",
+          "state": "ok",
+          "running_now": false,
+          "detail": "示例任务",
+          "can_pause": true,
+          "can_rerun": true,
+          "can_fix": false,
+          "paused": false,
+          "paused_at": null
+        },
+        {
+          "id": "demo-c",
+          "name": "示例任务 C",
+          "kind": "本机定时任务",
+          "schedule": "每天 08:00",
+          "state": "bad",
+          "running_now": false,
+          "detail": "示例任务",
+          "can_pause": true,
+          "can_rerun": true,
+          "can_fix": true,
+          "paused": false,
+          "paused_at": null
+        },
+        {
+          "id": "demo-d",
+          "name": "示例任务 D",
+          "kind": "Claude 定时任务",
+          "schedule": "每天 08:00",
+          "state": "ok",
+          "running_now": false,
+          "detail": "示例任务",
+          "can_pause": true,
+          "can_rerun": true,
+          "can_fix": false,
+          "paused": false,
+          "paused_at": null
+        }
+      ]
+    }
+  ],
+  "waiting": [
+    {
+      "id": "demo-q",
+      "kind": "decision",
+      "task": "demo-c",
+      "title": "示例：要不要重跑？",
+      "detail": "示例背景",
+      "options": [
+        {
+          "key": "yes",
+          "label": "重跑"
+        },
+        {
+          "key": "no",
+          "label": "先不"
+        }
+      ],
+      "status": "open",
+      "created_at": "2026-11-22T13:00:00Z",
+      "answer": null,
+      "close_note": null,
+      "received_at": null,
+      "started_at": null,
+      "progress_note": null,
+      "closed_at": null
+    }
+  ]
+}
