@@ -6,10 +6,10 @@
 
 | 系统 | 下载文件 | 安装方法 |
 | --- | --- | --- |
-| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.0.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-Setup-0.2.0.exe) | 双击安装程序，按提示安装；程序自带 .NET 8 运行库。 |
-| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
+| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.0.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11.1/TaskDeck-Setup-0.2.0.exe) | 双击安装程序，按提示安装；程序自带 .NET 8 运行库。 |
+| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11.1/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
 
-Windows 也可下载 [压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11/TaskDeck-Windows-0.2.0.zip)，解压后双击“安装.bat”；这条方式要求电脑已安装 .NET 8 桌面运行库。以后更新请查看[最新版本的下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)。Windows 源码和构建说明在 [windows/README.md](windows/README.md)，Mac 源码在 `src/`。
+Windows 也可下载 [压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.11.1/TaskDeck-Windows-0.2.0.zip)，解压后双击“安装.bat”；这条方式要求电脑已安装 .NET 8 桌面运行库。以后更新请查看[最新版本的下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)。Windows 源码和构建说明在 [windows/README.md](windows/README.md)，Mac 源码在 `src/`。
 
 Windows 版读取 Windows 计划任务、Claude 定时任务和 Codex 自动任务；邮件对接经典 Outlook。下面的 Mac 功能说明中涉及“邮件”App、Homebrew、macOS 菜单栏等内容，仅适用于 Mac。
 

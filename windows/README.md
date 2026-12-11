@@ -2,7 +2,7 @@
 
 ## 安装
 
-到[同一个版本下载页](https://github.com/lucasgogogo/TaskDeck/releases/tag/v2026.12.11)下载 `TaskDeck-Setup-0.2.0.exe`，双击安装。安装程序包含 .NET 8 桌面运行库，不需要管理员权限，程序装在当前用户的目录中。若首次打开时 Windows 提示未识别的应用，请核对下载来源后再选择运行。
+到[同一个版本下载页](https://github.com/lucasgogogo/TaskDeck/releases/tag/v2026.12.11.1)下载 `TaskDeck-Setup-0.2.0.exe`，双击安装。安装程序包含 .NET 8 桌面运行库，不需要管理员权限，程序装在当前用户的目录中。若首次打开时 Windows 提示未识别的应用，请核对下载来源后再选择运行。
 
 也可以下载 `TaskDeck-Windows-0.2.0.zip`，解压后双击“安装.bat”。这种方式需要电脑已装 .NET 8 桌面运行库。Windows 10 若缺少 WebView2，需先安装微软的 WebView2 Runtime。
 
