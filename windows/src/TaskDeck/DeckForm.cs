@@ -79,8 +79,6 @@ sealed partial class DeckForm : Form
         dutyTimer.Tick += (_, _) => PushDuty();
         dutyTimer.Start();
         StartMail();
-        // 设置框要知道工卡自己是不是正在下载转文字工具（见 DeckHost.cs 的 WireSetupHooks）。
-        SetupForm.WhisperBusyElsewhere = () => downloading;
         // 换屏幕（DPI 变了）：只按新 DPI 重算大小、裁剪和挂孔，位置保持当前的。
         // 不能读 state 里存的旧位置：拖到另一块屏幕的途中就会发生 DPI 变化，读旧位置会把窗口拽回去。
         DpiChanged += (_, _) => { if (IsHandleCreated) BeginInvoke(() => { ApplyGeometry(false); ApplyBackdrop(true); PlaceBoard(); }); };

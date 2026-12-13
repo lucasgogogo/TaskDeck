@@ -281,20 +281,30 @@ html[data-look="loopy"] .step { border-radius: 26px; }
   // 转文字工具：没装也能录，录音先留着，装好后自动补上。
   // Windows 上程序和模型由工卡自己下载（不经过 PowerShell）：点了下面的按钮才开始，按钮旁写明下什么、多大。
   window.onWhisper = function (w) {
-    var html = '<b>转文字工具</b>：';
-    if (w.bin && w.model) html += '<span class="ok">已装好。</span>';
-    else {
-      html += '<span class="bad">还没装' + (w.bin ? '模型' : w.model ? '程序' : '') + '。</span>没装也能录，录音先留着，装好后自动补上。用的是开源的 whisper.cpp，在本机运行。';
-      if (w.busy) html += '<br><span class="dots">' + esc(w.progress || '正在下载') + '</span><br>下载在后台进行，可以接着做后面几步；下好后点<b>重新检查</b>。<div class="row"><button data-run="wCheck">重新检查</button></div>';
-      else {
-        if (w.problem) html += '<br><span class="bad">' + esc(w.problem) + '</span>';
-        var program = '程序（whisper.cpp 的 Windows 版，从它官方的 GitHub 发布页下载，几十 MB；这台电脑有 NVIDIA 显卡时下的是显卡版，有几百 MB）';
-        var model = '模型（large-v3-turbo，约 1.6 GB，从它官方的 Hugging Face 仓库下载，另带一个约 1 MB 的人声检测模型）';
-        if (!w.bin && !w.model) html += '<br>要下载两样：' + program + '；' + model + '。<div class="row"><button data-run="wInstall">下载程序和模型（约 1.6 GB）</button></div>';
-        else if (!w.bin) html += '<br>装' + program + '。<div class="row"><button data-run="wInstall">下载程序</button></div>';
-        else html += '<br>下载' + model + '。<div class="row"><button data-run="wModel">下载模型（约 1.6 GB）</button></div>';
-        html += '点了才开始下载，存在 <b style="word-break:break-all">' + esc(w.folder || '') + '</b>。装好后点<b>重新检查</b>。<div class="row"><button data-run="wCheck">重新检查</button></div>';
+    var html = '<b>转文字工具</b>：', pct = w.saved && w.size ? Math.floor(100 * w.saved / w.size) : 0;
+    if (w.busy) {
+      var message = w.progress || '正在准备下载…';
+      var current = $('whisper').querySelector('[data-progress]');
+      if (current) { current.textContent = message; return; }
+      html += '<span data-progress>' + esc(message) + '</span><br>可以接着设置。退出工卡后，下次打开会继续下载。完成后自动检查。';
+      html += '<div class="row"><button data-run="wPause">暂停下载</button></div>';
+    } else {
+      if (w.bin && w.model) {
+        html += '<span class="ok">已装好。</span>转文字在本机运行。';
+      } else {
+        if (w.problem) html += '<span class="bad">' + esc(w.problem) + '</span> ';
+        if (w.saved) html += pct === 100 ? '模型已下载，等待校验。' : '语音模型已保存 ' + pct + '%。';
+        else if (w.invalid) html += '原模型不完整或校验失败，需要重新下载。';
+        else if (w.model) html += '已有模型，只需补装程序。';
+        else html += '还没装' + (w.bin ? '模型' : '程序和模型') + '。';
+        html += '可以先录音，装好后自动补转。';
+        if (!w.bin) html += '<br>转文字程序来自 whisper.cpp 官方 GitHub 发布页（普通版约 10 MB，显卡版约 740 MB）。';
+        if (!w.model && pct < 100) html += '<br>语音模型 large-v3-turbo 来自官方 Hugging Face 仓库（约 1.6 GB）。';
+        var action = w.bin ? 'wModel' : 'wInstall';
+        var label = w.saved ? (pct === 100 && w.bin ? '校验模型' : '继续下载') : w.model ? '下载程序' : w.bin ? '下载模型' : '下载程序和模型';
+        html += '<br>点按钮后才开始，完成后自动检查。<div class="row"><button data-run="' + action + '">' + label + '</button></div>';
       }
+      html += '<div class="row"><button data-run="wCheck">重新检查</button></div>';
     }
     $('whisper').innerHTML = html;
   };
@@ -330,7 +340,7 @@ html[data-look="loopy"] .step { border-radius: 26px; }
       drawBoxes(); return;
     }
     var run = ev.target.dataset && ev.target.dataset.run;
-    if (run === 'mic' || run === 'micSettings' || run === 'automationSettings' || run === 'wInstall' || run === 'wModel' || run === 'wCheck') post({ action: run });
+    if (run === 'mic' || run === 'micSettings' || run === 'automationSettings' || run === 'wInstall' || run === 'wModel' || run === 'wPause' || run === 'wCheck') post({ action: run });
     if (run === 'mailboxes') { $('box-status').innerHTML = '<span class="dots">正在读 Outlook 里的邮箱</span>'; post({ action: 'mailboxes' }); }
   });
   // —— 08 皮肤 ——
@@ -373,7 +383,8 @@ html[data-look="loopy"] .step { border-radius: 26px; }
       $('pic').style.backgroundImage ? ['done', '已选'] : ['skip', '可以不选'],
       aiOk ? ['done', '已连通'] : ['todo', !S.engine ? '要选一家' : !(state[S.engine] && state[S.engine].installed) ? '要先装好' : '要试连成功'],
       scanned ? ['done', '已找过'] : ['skip', '正在找'],
-      recReady ? ['done', '麦克风和转文字都好了'] : ['skip', S.mic === 'granted' ? '可以录，转文字工具没装' : '可以不开'],
+      S.whisper.busy ? ['skip', '正在准备转文字工具'] : recReady ? ['done', '麦克风和转文字都好了'] :
+        ['skip', S.whisper.saved ? '模型下载待继续' : S.whisper.bin && S.whisper.model ? '转文字已装好' : S.mic === 'granted' ? '可以录，转文字待设置' : '可以不开'],
       S.mailAccount ? ['done', '已接'] : ['skip', '可以不接'],
       S.mailAccount ? ['done', S.mailMode === 'all' ? '每封都提醒' : '重要的才提醒'] : ['off', '没接邮箱，不用选'],
       ['done', skinName],

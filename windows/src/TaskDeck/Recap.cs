@@ -38,7 +38,10 @@ static partial class Recap
     {
         public string Recordings = Recorder.Folder;
         public string Out = Folder;
-        public bool WhisperReady = Whisper.Ready;
+        bool? ready;
+        public bool WhisperReady { get => ready ??= Whisper.Ready; set => ready = value; }
+        string? revision;
+        public string Transcriber => Transcribe != null ? "test" : revision ??= Whisper.Revision();
         public string Language = "zh";
         public string? Engine;
         public DateTimeOffset Now = DateTimeOffset.Now;
@@ -242,7 +245,7 @@ static partial class Recap
         return (string.Join("\n", lines), starts);
     }
 
-    static string WorkRoot => Paths.IsTestDir ? Path.Combine(Paths.SupportDir, "tmp") : Path.GetTempPath();
+    static string WorkRoot => Path.Combine(Whisper.Folder, "tmp");
 
     public static Transcript Transcribe(string path, Options options)
     {
@@ -266,6 +269,8 @@ static partial class Recap
             var (code, output) = Whisper.Timed(voicedFile, options.Language);
             if (code != 0) throw new Failed(code == -1 ? "转文字超过 60 分钟没跑完" : code == -2 ? "转文字的程序起不来" : $"转文字失败（whisper 退出码 {code}）");
             var parsed = ParseTimed(output, voiced.Spans);
+            if (string.IsNullOrWhiteSpace(parsed.Text))
+                throw new Failed("转文字程序没有返回有效的带时间字幕");
             return new Transcript(seconds, parsed.Text, parsed.Starts);
         }
         finally { try { Directory.Delete(work, true); } catch { } }
@@ -412,16 +417,22 @@ static partial class Recap
         var segments = new List<JsonObject>();
         var errors = new List<string>();
         bool changed = previous == null || oldSegments.Count != entry.Segments.Count;
+        bool keepSummary = Str(previous?["status"]) == "ok";
         foreach (var segment in entry.Segments)
         {
             known.TryGetValue($"{segment.File}:{segment.Size}", out var old);
             int attempts = (int)(Num(old?["attempts"]) ?? 0);
-            if (old != null && (Has(old, "text") || attempts >= MaxAttempts)) { segments.Add((JsonObject)old.DeepClone()); continue; }
+            // 模型或转写程序更新后，旧版放弃的段落还有机会补转。已转好和确实损坏的录音不动。
+            if (attempts > 0 && !Has(old, "damaged") && Str(old?["transcriber"]) != options.Transcriber) attempts = 0;
+            // 旧版转写程序退出码为零但没生成字幕，也会留下空文字。重新筛一次，真正无声的只做标记。
+            bool legacyBlank = Str(old?["text"]) == "" && !Has(old, "silent") && (Num(old?["seconds"]) ?? 0) >= 2;
+            if (old != null && ((!legacyBlank && Has(old, "text")) || attempts >= MaxAttempts)) { segments.Add((JsonObject)old.DeepClone()); continue; }
             changed = true;
             try
             {
                 var result = (options.Transcribe ?? Transcribe)(segment.Path, options);
                 segments.Add(new JsonObject { ["file"] = segment.File, ["size"] = segment.Size, ["seconds"] = result.Seconds, ["text"] = result.Text, ["starts"] = new JsonArray(result.Starts.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()) });
+                if (result.Text.Length == 0) segments[^1]["silent"] = true;
             }
             catch (Damaged damaged)   // 损坏的录音重试没用：直接放弃，只记一笔
             {
@@ -429,21 +440,39 @@ static partial class Recap
             }
             catch (Exception ex)
             {
-                segments.Add(new JsonObject { ["file"] = segment.File, ["size"] = segment.Size, ["attempts"] = attempts + 1, ["error"] = ex.Message });
+                segments.Add(new JsonObject { ["file"] = segment.File, ["size"] = segment.Size, ["attempts"] = attempts + 1, ["error"] = ex.Message, ["transcriber"] = options.Transcriber });
                 errors.Add($"{entry.Date} {segment.File}：{ex.Message}{(attempts + 1 >= MaxAttempts ? "（已试 3 次，不再重试）" : "")}");
             }
         }
-        bool pending = Str(previous?["status"]) == "pending";
+        bool pending = Str(previous?["status"]) == "pending" || Has(previous, "refresh_summary");
         if (!changed && !pending) return (false, errors);
         // 总结没写成的，隔一阵再试，不每 5 分钟问一次 AI。
         if (!changed && ParseIso(Str(previous?["tried_at"])) is DateTimeOffset tried && options.Now - tried < RetryGap) return (false, errors);
 
         var transcript = TranscriptOf(segments);
         long seconds = segments.Sum(s => Num(s["seconds"]) ?? 0);
+        // 补转时保留原来的总结、待办和会议签名，直到替换内容已准备好。
+        if (keepSummary)
+        {
+            var saved = (JsonObject)previous!.DeepClone();
+            saved["segments"] = Arr(segments);
+            saved["recorded_seconds"] = seconds;
+            bool sameText = transcript == TranscriptOf(oldSegments);
+            if (sameText && !Has(previous, "refresh_summary"))
+            {
+                if (!DayDeleted(options.Out, entry.Date)) WritePrivate(saved, file);
+                return (true, errors);
+            }
+            saved["refresh_summary"] = true;
+            saved["tried_at"] = Iso(options.Now);
+            if (DayDeleted(options.Out, entry.Date)) return (false, errors);
+            WritePrivate(saved, file);
+        }
         var record = new JsonObject
         {
             ["schema_version"] = 1, ["date"] = entry.Date, ["hour"] = entry.Name, ["recorded_seconds"] = seconds, ["segments"] = Arr(segments),
-            ["transcribed_at"] = changed ? Iso(options.Now) : Str(previous?["transcribed_at"]) ?? Iso(options.Now),
+            // 补转文字已保存、总结延迟重试时，也要在成功后让会议纪要读取新文字。
+            ["transcribed_at"] = changed || Has(previous, "refresh_summary") ? Iso(options.Now) : Str(previous?["transcribed_at"]) ?? Iso(options.Now),
             ["status"] = "pending", ["summary"] = "", ["notes"] = new JsonArray(), ["todos"] = new JsonArray(), ["tried_at"] = Iso(options.Now),
         };
         bool stillRetrying = segments.Any(s => !Has(s, "text") && (Num(s["attempts"]) ?? 0) < MaxAttempts);
@@ -451,13 +480,17 @@ static partial class Recap
         {
             record["error"] = "有录音段还没转成文字，过一会儿再试";
         }
+        else if (segments.Any(s => !Has(s, "text") && !Has(s, "damaged")) && MeaningfulLength(transcript) < MinChars)
+        {
+            record["error"] = "转文字未成功，修复程序或模型后会自动补转。";
+        }
         else if (MeaningfulLength(transcript) < MinChars)
         {
             record["status"] = "empty"; record["summary"] = EmptyText; record["summarized_at"] = Iso(options.Now);
         }
         else
         {
-            WritePrivate(record, file);   // 文字稿先存好，总结失败也不用重转
+            if (!keepSummary) WritePrivate(record, file);   // 文字稿先存好，总结失败也不用重转
             var answer = Ask(HourPrompt(entry.Date, entry.Name, Minutes(seconds), transcript), new[] { "has_content", "summary" }, options);
             if (answer.Value != null)
             {
@@ -467,6 +500,15 @@ static partial class Recap
             else { record["error"] = answer.Reason; errors.Add($"{entry.Date} {entry.Name} 点的总结没写成：{answer.Reason}"); }
             // AI 写总结要一阵子，这期间用户把这一天整天删了：刚存的文字稿也删掉，不写回来。
             if (DayDeleted(options.Out, entry.Date)) { try { File.Delete(file); } catch { } return (false, new()); }
+        }
+        if (keepSummary && Str(record["status"]) != "ok")
+        {
+            if (Str(record["status"]) == "empty" && ReadJson(file) is JsonObject saved)
+            {
+                saved.Remove("refresh_summary");
+                if (!DayDeleted(options.Out, entry.Date)) WritePrivate(saved, file);
+            }
+            return (true, errors);
         }
         record["todos"] = Arr(MergeTodos(Objects(record["todos"]), Objects(previous?["todos"])));
         WritePrivate(record, file);

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -22,8 +22,6 @@ sealed class SetupForm : Form
     // 可以在任何线程上回调。用哪家 AI 看 MakeSkinEngine（设置还没保存时，设置框里选的那家可能和 config 里的不一样）。
     public static Action<string, Action<string?>>? MakeSkin;
     public static string? MakeSkinEngine { get; private set; }
-    // 工卡自己的菜单也能下载转文字的程序和模型。那边正在下载时这里返回 true，设置框就不再开第二份下载。
-    public static Func<bool>? WhisperBusyElsewhere;
 
     // 点了“完成 / 保存”、设置已经存盘以后调用。参数：皮肤变了（窗口形状要跟着变，工卡得重开一次）。
     public Action<bool>? OnFinished;
@@ -154,6 +152,7 @@ sealed class SetupForm : Form
         {
             if (!args.IsSuccess || pageReady) return;
             pageReady = true;
+            PushWhisper(); // 网页加载期间也可能刚好下载完。
             if (DryRun) _ = SelfTestAsync();
         };
         core.Navigate($"https://{Host}/setup.html");
@@ -235,51 +234,36 @@ sealed class SetupForm : Form
         return "ask";
     }
 
-    // 转文字的程序和模型下载到哪一步了。放在静态变量里：设置框关了，用户点过的下载照样下完；再打开设置框还能看到进度。
-    static bool whisperBusy;
-    static string whisperProgress = "", whisperProblem = "";
-    static event Action? WhisperChanged;
-
     static JsonObject WhisperState()
     {
-        // 苹果版分开看“程序”和“模型”。测试时换成假程序（TASKDECK_WHISPER）就不要模型，和 Whisper.Ready 的算法一样。
-        bool bin = Whisper.Exe() != null;
-        bool model = File.Exists(Whisper.ModelFile) || (bin && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TASKDECK_WHISPER")));
-        bool busy = whisperBusy || (WhisperBusyElsewhere?.Invoke() ?? false);
+        var state = WhisperDownload.Current.State;
+        bool model = Whisper.HasModel;
         return new JsonObject
         {
-            ["bin"] = bin, ["model"] = model, ["busy"] = busy && !(bin && model),
-            ["progress"] = whisperBusy ? whisperProgress : busy ? "工卡正在后台下载" : "", ["problem"] = whisperProblem, ["folder"] = Whisper.Folder,
+            ["bin"] = Whisper.Exe() != null, ["model"] = model, ["busy"] = state.Busy,
+            ["progress"] = state.Progress, ["problem"] = state.Problem, ["folder"] = Whisper.Folder,
+            ["saved"] = model ? 0 : Whisper.SavedBytes, ["size"] = Whisper.ModelBytes,
+            ["invalid"] = !model && File.Exists(Whisper.ModelFile)
         };
     }
 
-    void PushWhisper() => Call($"window.onWhisper({WhisperState().ToJsonString()})");
-
-    // 只有用户在设置框里点了下载按钮才会走到这里。缺什么下什么（程序、模型、人声检测小模型），用的是 Whisper.cs 现成的下载。
-    void StartWhisperDownload()
+    void PushWhisper()
     {
-        if (DryRun) { Log("whisper-download (dry run, nothing downloaded)"); whisperProblem = "自检里不下载。"; PushWhisper(); return; }
-        if (whisperBusy || (WhisperBusyElsewhere?.Invoke() ?? false) || Whisper.Ready) { PushWhisper(); return; }
-        whisperBusy = true; whisperProblem = ""; whisperProgress = "正在准备下载…";
-        PushWhisper();
-        _ = Task.Run(async () =>
-        {
-            string? problem;
-            try { problem = await Whisper.DownloadAsync(p => { whisperProgress = p; WhisperChanged?.Invoke(); }, CancellationToken.None); }
-            catch (Exception ex) { problem = "下载没成功：" + ex.Message; }
-            whisperBusy = false; whisperProblem = problem ?? "";
-            WhisperChanged?.Invoke();
-        });
+        if (pageReady) Call($"window.onWhisper({WhisperState().ToJsonString()})");
     }
 
     void OnWhisperChanged() => OnUi(PushWhisper);
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); WhisperChanged += OnWhisperChanged; }
-
-    protected override void OnFormClosed(FormClosedEventArgs e)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        WhisperChanged -= OnWhisperChanged;
-        base.OnFormClosed(e);
+        base.OnHandleCreated(e);
+        WhisperDownload.Current.Changed += OnWhisperChanged;
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        WhisperDownload.Current.Changed -= OnWhisperChanged;
+        base.OnHandleDestroyed(e);
     }
 
     // MARK: 网页发来的事
@@ -399,10 +383,13 @@ sealed class SetupForm : Form
                 OpenUri("ms-settings:privacy-microphone");
                 break;
             case "wInstall": case "wModel":
-                StartWhisperDownload();
+                if (DryRun) Log("whisper-download (dry run, nothing downloaded)");
+                else WhisperDownload.Current.Start();
+                break;
+            case "wPause":
+                WhisperDownload.Current.Pause();
                 break;
             case "wCheck":
-                if (!whisperBusy) whisperProblem = "";
                 PushWhisper();
                 break;
             case "mailboxes":
@@ -636,6 +623,18 @@ sealed class SetupForm : Form
             Log("title " + await TextOf(".wrap > h1") + " | " + await TextOf(".wrap > .lead"));
             Log("look " + await Js("document.documentElement.getAttribute('data-look')") + " back=" + BackColor.Name);
             Log("progress0 " + await Js("window.__progress()"));
+            if (mode == "model")
+            {
+                await Tap("#side-list [data-go='4']");
+                await Task.Delay(500);
+                await Tap("#whisper [data-run='wCheck']");
+                await Task.Delay(300);
+                Log("whisper " + await TextOf("#whisper"));
+                Log("side " + await TextOf("#side-list [data-go='4']"));
+                await Shot(shots, "model", 4);
+                await Tap("#quit");
+                return;
+            }
             // 01 名字：先填上（带首尾空格，存盘时要去掉）。
             await Js("(function(){var n=document.getElementById('name'); n.value='  测试员小张  '; n.dispatchEvent(new Event('input',{bubbles:true})); return 'ok';})()");
             Log("progress1 " + await Js("window.__progress()"));

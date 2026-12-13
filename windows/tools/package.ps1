@@ -161,7 +161,13 @@ foreach ($need in "TaskDeck.exe", "TaskDeck.dll", "coreclr.dll", "hostfxr.dll", 
 # 安装窗口上的字都在卸载器这个小 exe 里（安装程序是同一份代码）：不许有原作者的名字，也不许有本机用户路径。
 if (Test-HasText $uninstaller '(?i)Lucas|Huen|瑚恩') { $bad += "安装器里有原作者的名字" }
 if (Test-HasText $uninstaller ([regex]::Escape($env:USERPROFILE))) { $bad += "安装器里有这台电脑的用户路径" }
-foreach ($t in "说明.txt") { if ([IO.File]::ReadAllText((Join-Path $payload $t)) -match '(?i)Lucas|Huen|瑚恩') { $bad += "$t 里有原作者的名字" } }
+# 只允许公开源码地址里的仓库账号。两份说明都要核对。
+foreach ($guide in @((Join-Path $payload "说明.txt"), (Join-Path $stage "给同事的说明.txt"))) {
+    $guideText = [IO.File]::ReadAllText($guide)
+    $sourceUrl = 'https://github.com/lucasgogogo/TaskDeck/tree/'
+    if (!$guideText.Contains($sourceUrl)) { $bad += "$guide 缺少源码地址" }
+    if ($guideText.Replace($sourceUrl, '') -match '(?i)Lucas|Huen|瑚恩') { $bad += "$guide 里有原作者的名字" }
+}
 # 带上运行库以后还能不能启动：在临时数据文件夹里问一句（不开窗口、不碰真实数据）。
 $probe = Join-Path $setupStage "probe-support"
 New-Item -ItemType Directory -Force $probe | Out-Null

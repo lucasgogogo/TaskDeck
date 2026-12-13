@@ -415,7 +415,9 @@ static partial class Recap
         if (waiting > 0)
         {
             if (options.Transcribe == null && !options.WhisperReady)
-                board["problem"] = $"有 {waiting} 个小时的录音还没转成文字：这台电脑没装转文字工具。在工卡上点右键，选“转文字和总结”里的“下载转文字模型”装好，之后会自动补上。";
+                board["problem"] = $"有 {waiting} 个小时的录音还没转成文字。" + (WhisperDownload.Current.State.Busy
+                    ? "正在准备转文字工具，完成后会自动补上。"
+                    : "请在设置第 05 项检查转文字程序和模型，装好后会自动补上。");
             else if (options.Engine == null && options.Ask == null) board["problem"] = $"有 {waiting} 个小时的录音还没写总结：还没选 AI。";
         }
         return board;

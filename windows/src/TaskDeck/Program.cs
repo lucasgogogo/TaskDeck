@@ -129,6 +129,7 @@ static class Program
         {
             try { foreach (var f in Application.OpenForms.Cast<Form>().Where(f => f is DeckForm or SetupForm).ToArray()) f.BeginInvoke(() => f.Close()); } catch { }
         }, null, -1, false);
+        using var downloads = WhisperDownload.Current.Open(allowNetwork: !Paths.IsTestDir);
         // 设置框里“接哪个邮箱”“让 AI 做皮肤”两步要用别的模块：第一次启动的设置框在工卡之前就打开，所以在这里先接好。
         DeckForm.WireSetupHooks();
         // --setup：单独打开设置框（不开工卡）。自检和手动看设置框用。

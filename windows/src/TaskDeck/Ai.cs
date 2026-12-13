@@ -127,16 +127,13 @@ static class Ai
 
     // DeepSeek 的无人值守模式默认关掉了登录服务，只认环境变量里的 API 密钥。
     // 用户多半是在 dsh web 里登录的，这里加一层覆盖把登录服务打开；存的是账号登录，就让它用账号。
-    // 只看凭据文件里有没有某个词，不解析、不打印里面的内容；不改用户自己的 DeepSeek 设置文件。
+    // 账号由命令行工具自己读取。工卡不打开该工具的凭据文件。
     static string DeepseekPatch()
     {
-        var dshHome = Environment.GetEnvironmentVariable("DSH_HOME") is { Length: > 0 } d ? d : Path.Combine(Home, ".dsh");
-        string stored = "";
-        try { stored = File.ReadAllText(Path.Combine(dshHome, ".credentials.yaml")); } catch { }
         var yaml = "- id: authorization\n  name: \"@deepseek-ai/dsh-authorization\"\n  disabled: false\n" +
                    "- id: deepseek-account\n  name: \"@deepseek-ai/dsh-deepseek-account\"\n  disabled: false\n" +
                    "- id: credentials\n  name: \"@deepseek-ai/dsh-credentials-local\"\n  disabled: false\n";
-        if (stored.Contains("deepseek-account-platform") && Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY") == null)
+        if (!new ProcessStartInfo().Environment.ContainsKey("DEEPSEEK_API_KEY"))
             yaml += "- id: agent-default-model\n  name: \"@deepseek-ai/dsh-agent-default-model\"\n  config:\n    provider: deepseek-account\n    model: deepseek-flash\n";
         var file = Path.Combine(Paths.SupportDir, "deepseek-headless.yml");
         try { AtomicFile.Write(file, yaml); } catch { }
@@ -198,9 +195,11 @@ static class Ai
             var args = Arguments(engine, mode, prompt, folder, outFile, out var stdin);
             if (plain && engine.Id == "codex") args.Insert(1, "--ignore-user-config");
             var (file, prefix) = Launcher(tool);
+            bool batch = prefix.Count == 3 && prefix[1] == "/c";
             // 提示词太长、命令行放不下时（Claude、Codex 本来就走标准输入）：DeepSeek 官方支持把任务写成 - 从标准输入读；
             // Grok 不读标准输入，但能用 --prompt-file 从文件读；Kimi 两样都没有，只能如实说放不下。
-            if (file.Length + prefix.Concat(args).Sum(a => a.Length + 3) > MaxCommandLine)
+            if ((batch && stdin == null && (engine.Id is "deepseek" or "grok")) ||
+                file.Length + prefix.Concat(args).Sum(a => a.Length + 3) > MaxCommandLine)
             {
                 int at = args.LastIndexOf(prompt);
                 if (engine.Id == "deepseek" && at >= 0) { args[at] = "-"; stdin = prompt; }
@@ -217,7 +216,17 @@ static class Ai
                 RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
                 StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false), StandardInputEncoding = new UTF8Encoding(false),
             };
-            foreach (var a in prefix.Concat(args)) info.ArgumentList.Add(a);
+            if (batch)
+            {
+                // cmd /c 会剥去第一对引号，路径里有空格就找不到程序。外层再包一对引号。
+                // 不让批处理解释录音稿中的换行、引号、变量和命令字符。
+                if (args.Any(a => a.IndexOfAny(['"', '\r', '\n', '%', '&', '|', '<', '>', '^']) >= 0))
+                    return new(false, "", $"无法安全地把这段内容传给 {engine.Name} 的批处理文件，请使用可执行程序。");
+                info.Environment["TASKDECK_CLI_PATH"] = tool;
+                var tail = string.Join(" ", args.Select(a => a.Length == 0 || a.Any(char.IsWhiteSpace) ? "\"" + a + "\"" : a));
+                info.Arguments = "/d /v:off /s /c \"\"%TASKDECK_CLI_PATH%\" " + tail + "\"";
+            }
+            else foreach (var a in prefix.Concat(args)) info.ArgumentList.Add(a);
             foreach (var name in new[] { "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT" }) info.Environment.Remove(name);
             info.Environment["PATH"] = SearchPath;
             Process process;
