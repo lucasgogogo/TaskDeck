@@ -161,11 +161,11 @@ html[data-look="loopy"] .step { border-radius: 26px; }
 
   <div class="step"><span class="num">03</span><h2>背后接哪个 AI</h2>
     <div class="engines" id="engines"></div>
-    <div class="status" id="status">选一家。修理出问题的任务、读邮件、帮你回信，都用它。</div></div>
+    <div class="status" id="status">选择用于任务修复、录音总结和邮件筛选的助手。</div></div>
 
   <div class="step"><span class="num">04</span><h2>这台电脑上的自动任务</h2>
     <div class="groups" id="groups"><span class="dots">正在找</span></div>
-    <p class="note" id="groups-note">工卡每 5 分钟重新找一遍，以后新建的任务会自己出现。只有<b>本机定时任务</b>能看出上次跑成了还是出错；Claude 定时任务和 Codex 自动任务只能列出来。</p></div>
+    <p class="note" id="groups-note">工卡每 5 分钟检查一次本机、Claude 和 Codex 的定时任务。能匹配到运行记录时会显示结果。绿色也可能只表示已启用，是否跑完请看任务详情。</p></div>
 
   <div class="step"><span class="num">05</span><h2>录音（可以不开）</h2>
     <div id="mic"></div>
@@ -219,13 +219,13 @@ html[data-look="loopy"] .step { border-radius: 26px; }
     var e = engineOf(r.engine); state[r.engine] = state[r.engine] || {}; state[r.engine].installed = r.installed; if (r.tested) state[r.engine].ok = true;
     var html = '<b>' + esc(e.name) + '</b>：' + esc(e.note) + '<br>';
     if (!r.installed) html += '<span class="bad">还没装。</span>在 PowerShell 里运行下面这条命令安装（点右边按钮会替你打开 PowerShell）：' + cmdRow('打开 PowerShell 安装', e.install, 'install') + '装好后点<b>重新检查</b>。<div class="row"><button data-run="check">重新检查</button></div>';
-    else if (state[r.engine].ok) html += '<span class="ok">已装好，已连通。</span>';
+    else if (state[r.engine].ok) html += '<span class="ok">' + (state[r.engine].live ? '已装好，已连通。' : '已安装，当前使用。') + '</span><div class="row"><button data-run="test">重新试连</button></div>';
     else html += '<span class="ok">已装好。</span>没登录过的话先登录，再点<b>试连</b>（会真的问它一句话，可能要一两分钟）：' + cmdRow('打开 PowerShell 登录', e.login, 'login') + '<div class="row"><button data-run="test">试连</button></div>';
     $('status').innerHTML = html; check();
   };
   window.onTest = function (r) {
     if (r.engine !== S.engine) return;
-    state[r.engine] = state[r.engine] || {}; state[r.engine].ok = r.ok;
+    state[r.engine] = state[r.engine] || {}; state[r.engine].ok = r.ok; state[r.engine].live = r.ok;
     Array.prototype.forEach.call(document.querySelectorAll('.engine'), function (n) { if (state[n.dataset.id] && state[n.dataset.id].ok) n.setAttribute('data-ok', ''); else n.removeAttribute('data-ok'); });
     if (r.ok) window.onCheck({ engine: r.engine, installed: true, tested: true });
     else { var e = engineOf(r.engine); $('status').innerHTML = '<span class="bad">没连通：</span>' + esc(r.problem) + '<br>多半是还没登录。' + cmdRow('打开 PowerShell 登录', e.login, 'login') + '<div class="row"><button data-run="test">再试一次</button></div>'; }
@@ -237,7 +237,7 @@ html[data-look="loopy"] .step { border-radius: 26px; }
     if (t.dataset.copy) { post({ action: 'copy', text: t.dataset.copy }); t.textContent = '已复制'; setTimeout(function () { t.textContent = '复制'; }, 1500); }
     if (t.dataset.run === 'install' || t.dataset.run === 'login') post({ action: t.dataset.run, engine: S.engine });
     if (t.dataset.run === 'check') choose(S.engine);
-    if (t.dataset.run === 'test') { $('status').innerHTML = '<span class="dots">正在试连 ' + esc(engineOf(S.engine).name) + '，问它一句话</span>'; post({ action: 'test', engine: S.engine }); }
+    if (t.dataset.run === 'test') { state[S.engine].ok = false; check(); $('status').innerHTML = '<span class="dots">正在试连 ' + esc(engineOf(S.engine).name) + '，问它一句话</span>'; post({ action: 'test', engine: S.engine }); }
   });
   function check() {
     var name = $('name').value.trim(), ok = S.engine && state[S.engine] && state[S.engine].ok;
@@ -381,7 +381,7 @@ html[data-look="loopy"] .step { border-radius: 26px; }
     return [
       $('name').value.trim() ? ['done', '已填'] : ['todo', '要填'],
       $('pic').style.backgroundImage ? ['done', '已选'] : ['skip', '可以不选'],
-      aiOk ? ['done', '已连通'] : ['todo', !S.engine ? '要选一家' : !(state[S.engine] && state[S.engine].installed) ? '要先装好' : '要试连成功'],
+      aiOk ? ['done', state[S.engine].live ? '已连通' : '当前使用'] : ['todo', !S.engine ? '要选一家' : !(state[S.engine] && state[S.engine].installed) ? '要先装好' : '要试连成功'],
       scanned ? ['done', '已找过'] : ['skip', '正在找'],
       S.whisper.busy ? ['skip', '正在准备转文字工具'] : recReady ? ['done', '麦克风和转文字都好了'] :
         ['skip', S.whisper.saved ? '模型下载待继续' : S.whisper.bin && S.whisper.model ? '转文字已装好' : S.mic === 'granted' ? '可以录，转文字待设置' : '可以不开'],

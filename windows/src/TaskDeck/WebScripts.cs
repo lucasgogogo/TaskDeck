@@ -28,6 +28,10 @@ static class WebScripts
     })();
     (function () {
       var listeners = [], snap = null;
+      window.__repairText = function (action) {
+        var name = /^叫 (.+) 来修$/.exec(action || '');
+        return (name ? name[1] : window.__aiName || 'AI') + ' 正在修';
+      };
       function wrap(data) { return { exists: true, data: function () { return data; } }; }
       window.__push = function (data) { snap = data; window.__lastSnap = data; listeners.forEach(function (cb) { try { cb(wrap(data)); } catch (error) {} }); };
       window.claude = { use: function () { return Promise.resolve({

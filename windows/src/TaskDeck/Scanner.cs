@@ -545,16 +545,17 @@ static class Scanner
     // MARK: Codex 自动任务
     // 任务说明在 ~\.codex\automations\<id>\automation.toml（名字、开关、时间规则）。
     // 运行记录照苹果版：~\.codex\sqlite\codex.db（Codex 应用自己的库，只读打开）里有下次该跑的时间、上次跑的时间和每次运行对应的对话；
-    // 那条对话最后一轮是“完成”还是“失败”，用 Codex 官方的 app-server 接口（thread/read）读。
-    // 库读不到就写“读不到运行记录”，不猜成正常。
+    // 只读 thread/read 里属于这次调度的轮次，同一对话里的手动追问不能改变自动任务的结果。
+    // 启用的任务默认绿色，详情区分未确认与已完成。
 
     public static (string state, bool running, string detail) ClassifyCodex(string status, DateTimeOffset? nextRunAt, DateTimeOffset? lastRunAt, (string status, DateTimeOffset? at)? turn, DateTimeOffset now)
     {
         if (status.Equals("PAUSED", StringComparison.OrdinalIgnoreCase)) return ("paused", false, "在 Codex 里是暂停状态");
-        if (nextRunAt is DateTimeOffset next && now - next > OverdueGrace)
-            return ("bad", false, $"该在 {ClockText(next)} 跑，没有跑（Codex 应用没开、电脑睡着或连不上）");
+        var fallback = CodexFallback(status);
+        if (turn == null && nextRunAt is DateTimeOffset next && now - next > OverdueGrace)
+            return (fallback, false, $"计划时间 {ClockText(next)} 已过，未确认运行结果");
         if (turn == null)
-            return lastRunAt == null ? ("unknown", false, "还没有运行过") : ("unknown", false, $"上次 {ClockText(lastRunAt.Value)} 跑过，读不到这次的结果");
+            return lastRunAt == null ? (fallback, false, "还没有运行过") : (fallback, false, $"上次触发时间 {ClockText(lastRunAt.Value)}，未确认运行结果");
         var stamp = turn.Value.at ?? lastRunAt;
         var when = stamp != null ? ClockText(stamp.Value) + " " : "";
         return turn.Value.status switch
@@ -563,8 +564,53 @@ static class Scanner
             "inProgress" => ("ok", true, "正在跑"),
             "failed" => ("bad", false, $"{when}运行失败"),
             "interrupted" => ("bad", false, $"{when}运行被中断"),
-            var other => ("unknown", false, $"{when}跑过，结果是“{other}”，看不懂这个结果"),
+            var other => (fallback, false, $"{when}跑过，结果是“{other}”，看不懂这个结果"),
         };
+    }
+
+    static string CodexFallback(string status) =>
+        status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase) ? "ok" : "unknown";
+
+    // 调度库和接口时间可能按秒或毫秒记录。只用开始时间核对归属，完成时间只用于展示。
+    static DateTimeOffset? CodexStamp(object? value) =>
+        value is double d && d > 0 ? FromUnix(d > 1e11 ? d / 1000 : d) : null;
+
+    sealed record CodexRun(string Id, string Thread, DateTimeOffset Trigger, bool Heartbeat);
+
+    const int CodexStartupSeconds = 30;
+    static bool SameRun(DateTimeOffset trigger, DateTimeOffset start) =>
+        (start - trigger).TotalSeconds is >= -1 and <= CodexStartupSeconds; // 秒级截断和启动延迟
+
+    // 只认平台在轮次开头放的调用标记，不在用户消息、提示词或助手回复中搜索任务编号。
+    static bool HasHeartbeatId(JsonObject turn, string id)
+    {
+        if (turn["items"] is not JsonArray { Count: > 0 } items || items[0] is not JsonObject first ||
+            Str(first["type"]) != "functionCallOutput" || Str(first["namespace"]) != "agent" ||
+            Str(first["name"]) != "automation_run") return false;
+        var header = Str(first["output"]).AsSpan().TrimStart();
+        const string tag = "<heartbeat>";
+        if (!header.StartsWith(tag, StringComparison.Ordinal)) return false;
+        return header[tag.Length..].TrimStart().StartsWith($"<automation_id>{id}</automation_id>", StringComparison.Ordinal);
+    }
+
+    static (string status, DateTimeOffset? at)? MatchCodexTurn(CodexRun run, JsonArray turns, bool? threadActive)
+    {
+        (string, DateTimeOffset?)? match = null;
+        // 独立任务有专属运行对话，只检查首轮。共用对话还要核对调度器写入的任务编号。
+        int count = run.Heartbeat ? turns.Count : Math.Min(1, turns.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (turns[i] is not JsonObject turn || CodexStamp(Number(turn["startedAt"])) is not { } start ||
+                !SameRun(run.Trigger, start) || (run.Heartbeat && !HasHeartbeatId(turn, run.Id))) continue;
+            if (match != null || Str(turn["status"]) is not { Length: > 0 } status) return null;
+            var ended = CodexStamp(Number(turn["completedAt"]));
+            // 另开的只读接口会把尚未收尾的末轮也报成 interrupted。对话仍在执行或无法查证时先不报警。
+            // 刚启动时活动表可能尚未写入，留到下次扫描再核实。
+            if (status == "interrupted" && ended == null && i == turns.Count - 1 &&
+                (threadActive != false || (DateTimeOffset.UtcNow - start).TotalSeconds < CodexStartupSeconds)) return null;
+            match = (status, ended ?? start);
+        }
+        return match;
     }
 
     static List<JsonObject> CodexTasks()
@@ -588,14 +634,23 @@ static class Scanner
         // 再读 Codex 应用的库。库里有而说明文件夹里没有的任务也列上（苹果版就是按库列的）。
         var database = Path.Combine(Home, ".codex", "sqlite", "codex.db");
         var automations = Sqlite.Rows(database, "select id, name, status, kind, rrule, next_run_at, last_run_at, target_thread_id from automations order by name");
-        var runs = automations == null ? null : Sqlite.Rows(database, "select automation_id, thread_id, max(created_at) as at from automation_runs group by automation_id");
-        var threadOf = new Dictionary<string, string>();
+        // 独立任务只认可最新且唯一的运行对话。先统一时间单位，再取最新记录。
+        var runs = automations == null ? null : Sqlite.Rows(database, """
+            with runs as (
+                select automation_id, thread_id,
+                    case when created_at > 1e11 then created_at else created_at * 1000 end as ms
+                from automation_runs
+            )
+            select automation_id, thread_id, ms from runs
+            where (automation_id, ms) in (select automation_id, max(ms) from runs group by automation_id)
+            group by automation_id having count(*) = 1
+            """);
+        var threadOf = new Dictionary<string, (string thread, DateTimeOffset created)>();
         foreach (var run in runs ?? new())
-            if (run.GetValueOrDefault("automation_id") is string a && run.GetValueOrDefault("thread_id") is string t) threadOf[a] = t;
-        // 库里的时间有的按秒记、有的按毫秒记：大于 1e11 的当毫秒。
-        static DateTimeOffset? Stamp(object? value) => value is double d ? FromUnix(d > 1e11 ? d / 1000 : d) : null;
+            if (run.GetValueOrDefault("automation_id") is string a && run.GetValueOrDefault("thread_id") is string t &&
+                CodexStamp(run.GetValueOrDefault("ms")) is { } created) threadOf[a] = (t, created);
         var info = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase);
-        var wanted = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var wanted = new List<CodexRun>();
         foreach (var row in automations ?? new())
         {
             if (row.GetValueOrDefault("id") is not string id) continue;
@@ -603,11 +658,17 @@ static class Scanner
             var known = tasks.GetValueOrDefault(id);
             string Pick(string key, string fallback) => row.GetValueOrDefault(key) is string s && s.Length > 0 ? s : fallback ?? "";
             tasks[id] = (Pick("name", known.name), Pick("status", known.status), Pick("rrule", known.rrule));
-            if (tasks[id].status.Equals("PAUSED", StringComparison.OrdinalIgnoreCase)) continue;
-            var thread = row.GetValueOrDefault("kind") as string == "heartbeat" ? row.GetValueOrDefault("target_thread_id") as string : threadOf.GetValueOrDefault(id);
-            if (thread != null) wanted[id] = thread;
+            if (tasks[id].status.Equals("PAUSED", StringComparison.OrdinalIgnoreCase) ||
+                CodexStamp(row.GetValueOrDefault("last_run_at")) is not { } trigger) continue;
+            var kind = row.GetValueOrDefault("kind") as string;
+            if (kind == "heartbeat" && row.GetValueOrDefault("target_thread_id") is string { Length: > 0 } thread)
+                wanted.Add(new(id, thread, trigger, true));
+            else if (kind == "cron" && threadOf.TryGetValue(id, out var run) && run.thread.Length > 0 && SameRun(trigger, run.created))
+                wanted.Add(new(id, run.thread, trigger, false));
         }
-        var turns = CodexTurnStatus(wanted.Values.Distinct().OrderBy(t => t, StringComparer.Ordinal).ToList());
+        var activeThreads = Sqlite.Rows(database, "select distinct thread_id from active_chat_turns")?
+            .Select(r => r.GetValueOrDefault("thread_id")).OfType<string>().ToHashSet();
+        var turns = CodexTurnStatus(wanted, activeThreads);
         var rows = new List<JsonObject>();
         foreach (var (id, task) in tasks)
         {
@@ -615,22 +676,23 @@ static class Scanner
             try { schedule = Rrule(task.rrule); } catch { schedule = "见 Codex 应用"; }
             (string state, bool running, string detail) result;
             if (info.TryGetValue(id, out var row))
-                result = ClassifyCodex(task.status, Stamp(row.GetValueOrDefault("next_run_at")), Stamp(row.GetValueOrDefault("last_run_at")),
-                    wanted.TryGetValue(id, out var thread) && turns.TryGetValue(thread, out var turn) ? turn : null, now);
+                result = ClassifyCodex(task.status, CodexStamp(row.GetValueOrDefault("next_run_at")), CodexStamp(row.GetValueOrDefault("last_run_at")),
+                    turns.TryGetValue(id, out var turn) ? turn : null, now);
             else if (task.status.Equals("PAUSED", StringComparison.OrdinalIgnoreCase))
                 result = ("paused", false, "在 Codex 里是暂停状态");
             else
-                result = ("unknown", false, automations == null ? "读不到 Codex 的运行记录，看不出这次跑了没有" : "Codex 的运行记录里没有这个任务，看不出这次跑了没有");
+                result = (CodexFallback(task.status), false, automations == null ? "读不到 Codex 的运行记录，看不出这次跑了没有" : "Codex 的运行记录里没有这个任务，看不出这次跑了没有");
             rows.Add(Row("codex:" + id, task.name.Length > 0 ? task.name : id, "Codex 自动任务", schedule, result.state, result.running, result.detail));
         }
         return rows;
     }
 
-    // 启动一次 codex app-server，按顺序读几条对话最后一轮的状态（completed / failed / interrupted / inProgress）。读不到的不放进结果。
+    // 每条对话只读一次，按任务分别取本次运行的状态。无法确定归属时留空。
     // 只发 initialize 和 thread/read 两种请求，都是只读的；不让它跑任何任务。
-    static Dictionary<string, (string status, DateTimeOffset? at)> CodexTurnStatus(List<string> threads, int timeoutSeconds = 25)
+    static Dictionary<string, (string status, DateTimeOffset? at)> CodexTurnStatus(List<CodexRun> wanted, HashSet<string>? activeThreads, int timeoutSeconds = 25)
     {
-        var result = new Dictionary<string, (string, DateTimeOffset?)>();
+        var result = new Dictionary<string, (string, DateTimeOffset?)>(StringComparer.OrdinalIgnoreCase);
+        var threads = wanted.GroupBy(r => r.Thread).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         var engine = Ai.Engine("codex");
         if (threads.Count == 0 || engine == null || Ai.Locate(engine) is not string tool) return result;
         var ext = Path.GetExtension(tool).ToLowerInvariant();
@@ -674,7 +736,7 @@ static class Scanner
             {
                 while (DateTime.UtcNow < deadline)
                 {
-                    if (replies.TryGetValue(id, out var reply)) return reply;
+                    if (replies.TryRemove(id, out var reply)) return reply;
                     if (process.HasExited && !reader.IsAlive) return replies.GetValueOrDefault(id);
                     signal.Wait(500);
                 }
@@ -687,14 +749,13 @@ static class Scanner
                 Send(new JsonObject { ["method"] = "initialized" });
                 for (int i = 0; i < threads.Count; i++)
                 {
-                    Send(new JsonObject { ["id"] = 10 + i, ["method"] = "thread/read", ["params"] = new JsonObject { ["threadId"] = threads[i], ["includeTurns"] = true } });
+                    Send(new JsonObject { ["id"] = 10 + i, ["method"] = "thread/read", ["params"] = new JsonObject { ["threadId"] = threads[i].Key, ["includeTurns"] = true } });
                     var reply = Wait(10 + i);
                     if (reply == null) break;
-                    if (reply["result"]?["thread"]?["turns"] is JsonArray { Count: > 0 } turns && turns[^1] is JsonObject last && Str(last["status"]) is { Length: > 0 } status)
-                    {
-                        var stamp = Number(last["completedAt"]) ?? Number(last["startedAt"]);
-                        result[threads[i]] = (status, stamp is double s ? FromUnix(s) : null);
-                    }
+                    if (reply["result"]?["thread"]?["turns"] is JsonArray { Count: > 0 } turns)
+                        foreach (var run in threads[i])
+                            if (MatchCodexTurn(run, turns, activeThreads?.Contains(run.Thread)) is { } matched)
+                                result[run.Id] = matched;
                 }
             }
             finally
@@ -811,10 +872,21 @@ static class Scanner
         Check(ClassifyCodex("ACTIVE", now.AddMinutes(10), now, ("failed", now), now).state == "bad", "Codex 失败");
         Check(ClassifyCodex("ACTIVE", now.AddMinutes(10), now, ("interrupted", now), now).state == "bad", "Codex 被中断");
         Check(ClassifyCodex("ACTIVE", now.AddMinutes(10), now, ("inProgress", now), now).running, "Codex 正在跑");
-        Check(ClassifyCodex("ACTIVE", now.AddHours(-1), now, ("completed", now), now).state == "bad", "Codex 该跑没跑");
+        Check(ClassifyCodex("ACTIVE", now.AddHours(-1), now, ("completed", now), now).state == "ok", "Codex 仅计划时间过期不覆盖完成结果");
         Check(ClassifyCodex("ACTIVE", now.AddMinutes(-19), now, ("completed", now), now).state == "ok", "Codex 宽限期内不算漏跑");
         Check(ClassifyCodex("PAUSED", null, null, null, now).state == "paused", "Codex 暂停");
-        Check(ClassifyCodex("ACTIVE", now.AddMinutes(10), now, null, now).state == "unknown", "Codex 读不到结果不算正常");
+        Check(ClassifyCodex("ACTIVE", now.AddMinutes(10), now, null, now).state == "ok", "Codex 读不到结果默认绿色");
+        Check(ClassifyCodex("ACTIVE", null, now, ("other", now), now).state == "ok", "Codex 未识别结果默认绿色");
+        Check(ClassifyCodex("", null, null, null, now).state == "unknown", "无法确认启用时保留未知");
+        var startup = new CodexRun("a", "t", now, false);
+        var tail = new JsonObject { ["status"] = "interrupted", ["startedAt"] = Ms(now) };
+        var timeline = new JsonArray(tail);
+        Check(MatchCodexTurn(startup, timeline, false) == null, "启动时尚无活动标记不报中断");
+        tail["completedAt"] = Ms(now);
+        Check(MatchCodexTurn(startup, timeline, false)?.status == "interrupted", "有明确结束时间的中断照常提醒");
+        tail.Remove("completedAt");
+        tail["startedAt"] = Ms(now.AddMinutes(-2));
+        Check(MatchCodexTurn(startup with { Trigger = now.AddMinutes(-2) }, timeline, null) == null, "无法读取活动表时不推断末轮中断");
         print(failures.Count == 0 ? "scanner selftest: passed" : "scanner selftest: FAILED " + string.Join("，", failures));
         return failures.Count == 0;
     }

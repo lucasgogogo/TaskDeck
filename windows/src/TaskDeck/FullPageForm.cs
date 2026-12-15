@@ -146,6 +146,7 @@ sealed class FullPageForm : Form
     {
         if (!ready || web.CoreWebView2 == null) return;
         var push = string.IsNullOrEmpty(json) ? "" : $"window.__push && window.__push({json}); ";
-        _ = web.CoreWebView2.ExecuteScriptAsync($"{push}{operatorScript()} true");
+        // __push 会同步画出“叫谁来修”，先把当前助手写进去。
+        _ = web.CoreWebView2.ExecuteScriptAsync($"{operatorScript()} {push} true");
     }
 }

@@ -38,6 +38,8 @@ sealed class SetupForm : Form
     string? chosenPhoto;                    // 这次新选的照片（原文件）；点“完成”时才存进设置
     string lastMic = "";
     bool pageReady;
+    bool focusEngine;
+    string? pendingEngine;
 
     // 自检（门禁名单里的 TASKDECK_SETUP_SELFTEST，必须带临时数据文件夹）：不动真鼠标，由程序自己在网页里点一遍。
     // 自检时不打开 PowerShell、不碰剪贴板、不打开系统设置、不下载，只把“本来要做什么”记进临时文件夹。
@@ -153,6 +155,7 @@ sealed class SetupForm : Form
             if (!args.IsSuccess || pageReady) return;
             pageReady = true;
             PushWhisper(); // 网页加载期间也可能刚好下载完。
+            if (focusEngine) FocusEngine(pendingEngine);
             if (DryRun) _ = SelfTestAsync();
         };
         core.Navigate($"https://{Host}/setup.html");
@@ -171,6 +174,14 @@ sealed class SetupForm : Form
             ["mic"] = lastMic = MicState(), ["whisper"] = WhisperState(), ["mailAccount"] = config.MailAccount ?? "", ["mailMode"] = config.MailMode ?? "important",
             ["tested"] = done, ["skin"] = skinBefore, ["settings"] = settings, ["skins"] = SkinList(),
         };
+    }
+
+    public void FocusEngine(string? engineId)
+    {
+        if (!pageReady) { pendingEngine = engineId; focusEngine = true; return; }
+        var pick = Ai.Engine(engineId) is { } engine
+            ? $"document.querySelector('#engines [data-id=\"{engine.Id}\"]')?.click();" : "";
+        Call(pick + "document.getElementById('engines')?.closest('.step')?.scrollIntoView({block:'center'});");
     }
 
     void Call(string script)
@@ -574,6 +585,13 @@ sealed class SetupForm : Form
         try { Directory.CreateDirectory(Paths.SupportDir); File.AppendAllText(Path.Combine(Paths.SupportDir, "setup-selftest.txt"), line + "\n", new UTF8Encoding(false)); } catch { }
     }
 
+    internal async Task<bool> CheckEngineAsync(string id, string dir)
+    {
+        if (!Paths.IsTestDir || !await Until("document.querySelector('#engines .engine[data-on]')?.dataset.id === " + Json.Str(id) + " && !!document.querySelector('#status .ok')")) return false;
+        await Shot(dir, "engine-settings", null);
+        return await Js("String(document.querySelector('#engines').getBoundingClientRect().bottom < window.innerHeight)") == "true";
+    }
+
     async Task<string> Js(string script)
     {
         try
@@ -770,6 +788,7 @@ sealed partial class DeckForm
 
     void OpenSetup()
     {
+        if (checkingEngine != null) { EngineNotice($"正在试连 {checkingEngine.Name}，试连结束后再打开设置。"); return; }
         if (setupForm != null && !setupForm.IsDisposed) { setupForm.Activate(); return; }
         setupForm = new SetupForm(Config.Load());
         setupForm.OnFinished = skinChanged =>
@@ -778,6 +797,7 @@ sealed partial class DeckForm
             WatchStatusFile();
             // 在设置框里换了皮肤：窗口的形状要跟着变，把工卡重开一次。
             if (skinChanged) { RelaunchAfterSetup(); return; }
+            Push(true);  // 工作台也可能开着，先同步“叫谁来修”。
             // 名字、照片、AI、邮箱可能都变了：整页重载，重载完会照常把数据全部重推一遍。
             try { web.CoreWebView2?.Reload(); } catch { Push(true); }
         };

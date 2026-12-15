@@ -2,7 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\selftest-host.ps1 [-Exe <TaskDeck.exe>] [-Root <临时文件夹>] [-Out <存图文件夹>] [-Only tour,fix,...] [-Keep]
 # 全部在临时数据文件夹里跑（TASKDECK_SUPPORT_DIR）。点击走浏览器内核的输入接口，不动真的鼠标键盘；“叫 AI 来修”用假的 AI 工具，不调真的 AI。
 # 会在桌面最底层短暂出现几张测试工卡、伸出板和完整页面窗口，做完自己关掉。给了 -Out 时把每一步的图留在那里。
-# -Only 可选：tour、fix、ignore、delete、open、skin、prompt、gate。最后一行打印 PASS 或 FAIL。
+# -Only 可选：tour、fix、engine、ignore、delete、open、skin、prompt、gate。最后一行打印 PASS 或 FAIL。
 param(
     [string]$Exe = (Join-Path $PSScriptRoot "..\build\TaskDeck\TaskDeck.exe"),
     [string]$Root = "",
@@ -121,6 +121,45 @@ if (Want "tour") {
 }
 
 # ---- 2. 叫 AI 来修（假工具）：先没修好，再带补充说明修好 ----
+if (Want "engine") {
+    $s = New-Support "engine" "eva"
+    $home2 = Join-Path $s "home"; New-Item -ItemType Directory -Force (Join-Path $home2 "scripts") | Out-Null
+    $cfg = Join-Path $s "config.json"
+    [IO.File]::WriteAllText($cfg, '{"operator_name":"测试员","setup_done":true,"skin":"eva","ai_engine":"claude","future_key":123}', $utf8)
+    $fixtureFile = Join-Path $s "scheduled.json"
+    $jobs = @(@{path="\示例任务";state="ready";last_result=1;actions=@(@{execute="$home2\scripts\job.exe"})},@{path="\正常任务";state="ready";last_result=0;actions=@(@{execute="$home2\scripts\ok.exe"})})
+    [IO.File]::WriteAllText($fixtureFile, ($jobs | ConvertTo-Json -Depth 5), $utf8)
+    $mail = Join-Path $s "mail-test.json"
+    [IO.File]::WriteAllText($mail, '{"accounts":[{"name":"测试邮箱"}],"messages":[]}', $utf8)
+    # Windows PowerShell 的 -File 不能接收最后一个独立的 "-"，只把要核对的开关交给替身。
+    $fake = Join-Path $s "fake-engine.cmd"
+    [IO.File]::WriteAllText($fake, '@powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0fake-engine.ps1" %1 %5 %7', $utf8)
+    [IO.File]::WriteAllText((Join-Path $s "fake-engine.ps1"), @'
+try { [Console]::InputEncoding = [Text.Encoding]::UTF8; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$said = [Console]::In.ReadToEnd()
+if ($args -contains "--no-auto-update") { [IO.File]::WriteAllText("$PSScriptRoot\failed-trial.txt","ok"); exit 2 }
+if ($args[0] -ne "exec" -or !($args -contains "-o")) { exit 3 }
+if ($said.Contains("TASKDECK-OK") -and $args -contains "--sandbox") { "TASKDECK-OK"; exit 0 }
+if ($args -contains "--dangerously-bypass-approvals-and-sandbox" -and $said.Contains("示例任务")) {
+    [IO.File]::WriteAllText("$PSScriptRoot\codex-exec.txt","ok")
+    Start-Sleep -Seconds 4
+    "结果：已修好，模拟任务运行正常"
+    exit 0
+}
+exit 4
+'@, $utf8bom)
+    foreach ($mode in "switch","reopen") {
+        $t = Invoke-TestDeck $Exe $s @{ "TASKDECK_FIX_SELFTEST" = $mode; "TASKDECK_HOME" = $home2; "TASKDECK_SCHEDULED_FIXTURE" = $fixtureFile; "TASKDECK_MAIL_FIXTURE" = $mail; "TASKDECK_AI_TOOL" = $fake } 100
+        Write-Output $t
+        $end = if ($mode -eq "switch") { "settings-step-03" } else { "codex-repair" }
+        Check "engine: $mode" ($t.Contains("engine_$mode $end PASS") -and !$t.Contains("FAIL"))
+    }
+    $saved = [IO.File]::ReadAllText($cfg) | ConvertFrom-Json
+    Check "engine: preserved settings" ($saved.ai_engine -eq "codex" -and $saved.future_key -eq 123 -and $saved.skin -eq "eva")
+    Check "engine: failed trial, repair via codex" ((Test-Path "$s\failed-trial.txt") -and (Test-Path "$s\codex-exec.txt"))
+    Keep-Shots $s
+}
+
 if (Want "fix") {
     $s = New-Support "fix"
     $home2 = Join-Path $s "home"; New-Item -ItemType Directory -Force (Join-Path $home2 "scripts") | Out-Null

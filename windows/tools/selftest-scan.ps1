@@ -115,16 +115,32 @@ Add-Type -Namespace TaskDeckTest -Name Sq -MemberDefinition @"
 function Sec([DateTime]$d) { [long]($d.ToUniversalTime() - $epoch).TotalSeconds }
 $dbDir = Join-Path $home2 ".codex\sqlite"; New-Item -ItemType Directory -Force $dbDir | Out-Null
 $dbFile = Join-Path $dbDir "codex.db"
+# 模拟同一对话的多次定时触发。固定时分秒，避免整分附近秒与毫秒取整不同。
+$dailyStart = $now.Date.AddDays(-1).AddHours(9).AddMinutes(3).AddSeconds(15)
+$cutStart = $dailyStart.AddMinutes(-30)
+$unconfirmed = 'stale', 'unmarked', 'no-start', 'ambiguous', 'different'
+$missingRows = foreach ($id in $unconfirmed) {
+    "insert into automations values ('$id', '$id', 'ACTIVE', 'heartbeat', 'FREQ=DAILY', null, $(Ms $dailyStart), 't-shared', null);"
+}
 $sql = @"
 create table automations (id text primary key, name text, status text, kind text, rrule text, next_run_at integer, last_run_at integer, target_thread_id text, prompt text);
 create table automation_runs (automation_id text, thread_id text, created_at integer);
+create table active_chat_turns (thread_id text);
+insert into active_chat_turns values ('t-live'), ('t-shared');
+insert into automations values ('live', '尚未收尾', 'ACTIVE', 'heartbeat', 'FREQ=DAILY', null, $(Ms $dailyStart), 't-live', null);
+insert into automations values ('halt', '确实中断', 'ACTIVE', 'heartbeat', 'FREQ=DAILY', null, $(Ms $dailyStart), 't-halt', null);
 insert into automations values ('alpha', null, 'ACTIVE', 'cron', null, $(Ms $now.AddMinutes(10)), $(Sec $now.AddHours(-1)), null, 'PROMPT-$secret');
 insert into automations values ('beta', '测试任务乙', 'PAUSED', 'cron', null, null, null, null, null);
 insert into automations values ('gamma', null, 'ACTIVE', 'cron', null, $(Ms $now.AddMinutes(10)), $(Sec $now.AddHours(-2)), null, null);
 insert into automations values ('epsilon', '库里才有：超时没跑', 'ACTIVE', 'cron', 'FREQ=HOURLY', $(Ms $now.AddHours(-1)), $(Sec $now.AddHours(-2)), null, null);
 insert into automations values ('zeta', '库里才有：正在跑', 'ACTIVE', 'heartbeat', 'FREQ=HOURLY', $(Ms $now.AddMinutes(-10)), $(Sec $now.AddHours(-1)), 't-zeta', null);
 insert into automations values ('eta', '库里才有：没跑过', 'ACTIVE', 'cron', 'FREQ=DAILY;BYHOUR=9', $(Ms $now.AddHours(1)), null, null, null);
-insert into automation_runs values ('alpha', 't-old', 1), ('alpha', 't-alpha', 2), ('gamma', 't-gamma', 5), ('beta', 't-beta', 5);
+insert into automations values ('daily', '定时完成', 'ACTIVE', 'heartbeat', 'FREQ=DAILY', null, $(Ms $dailyStart), 't-shared', null);
+insert into automations values ('cut', '定时中断', 'ACTIVE', 'heartbeat', 'FREQ=DAILY', null, $(Sec $cutStart), 't-shared', null);
+insert into automations values ('old-cron', '只剩旧记录', 'ACTIVE', 'cron', null, null, $(Ms $dailyStart), null, null);
+$($missingRows -join "`n")
+insert into automation_runs values ('alpha', 't-old', $(Sec $now.AddDays(-2))), ('alpha', 't-alpha', $(Ms $now.AddHours(-1))),
+    ('gamma', 't-gamma', $(Sec $now.AddHours(-2))), ('beta', 't-beta', 5), ('old-cron', 't-stale', $(Ms $dailyStart.AddDays(-1)));
 "@
 $db = [IntPtr]::Zero
 $rc = [TaskDeckTest.Sq]::sqlite3_open($utf8.GetBytes($dbFile + "`0"), [ref]$db)
@@ -133,17 +149,60 @@ $rc2 = [TaskDeckTest.Sq]::sqlite3_exec($db, $utf8.GetBytes($sql + "`0"), [IntPtr
 if ($rc -ne 0 -or $rc2 -ne 0) { throw "建测试库失败 open=$rc exec=$rc2" }
 $fakeCodex = Join-Path $root "fake-codex.ps1"
 $codexLog = Join-Path $root "fake-codex.log"
+function New-HeartbeatTurn([string]$id, [DateTime]$start, [string]$status) {
+    $output = "<heartbeat>`r`n  <automation_id>$id</automation_id>`r`n  <current_time_iso>$(Iso $start)</current_time_iso>`r`n  <instructions>$secret</instructions>`r`n</heartbeat>"
+    return @{ status = $status; startedAt = (Sec $start); items = @(
+        @{ type = 'functionCallOutput'; namespace = 'agent'; name = 'automation_run'; output = $output }
+    ) }
+}
+$done = New-HeartbeatTurn 'daily' $dailyStart 'completed'
+$done.completedAt = Ms $dailyStart.AddMinutes(7)
+$cut = New-HeartbeatTurn 'cut' $cutStart 'interrupted'
+$cut.startedAt = Ms $cutStart.AddSeconds(1)
+$noStart = New-HeartbeatTurn 'no-start' $dailyStart 'failed'
+$noStart.Remove('startedAt')
+$noStart.completedAt = Sec $dailyStart
+$manual = New-HeartbeatTurn 'unmarked' $dailyStart 'interrupted'
+# 即使手动消息引用了完整标记，也不能算自动触发。
+$manual.items = @(@{ type = 'userMessage'; content = @(@{ type = 'text'; text = $manual.items[0].output }) })
+$threads = @{
+    't-alpha' = @(
+        @{ status = 'completed'; startedAt = (Sec $now.AddHours(-1)) }
+        @{ status = 'interrupted'; startedAt = (Sec $now.AddMinutes(-15)) }
+    )
+    't-gamma' = @(
+        @{ status = 'failed'; startedAt = (Ms $now.AddHours(-2)) }
+        @{ status = 'completed'; startedAt = (Sec $now.AddMinutes(-5)) }
+    )
+    't-stale' = @(@{ status = 'failed'; startedAt = (Ms $dailyStart.AddDays(-1)) })
+    't-zeta' = @(New-HeartbeatTurn 'zeta' $now.AddHours(-1) 'inProgress')
+    't-live' = @(New-HeartbeatTurn 'live' $dailyStart 'interrupted')
+    't-halt' = @(New-HeartbeatTurn 'halt' $dailyStart 'interrupted')
+    't-shared' = @(
+        New-HeartbeatTurn 'stale' $dailyStart.AddDays(-1) 'failed'
+        $cut
+        @{ status = 'completed'; startedAt = (Sec $cutStart.AddMinutes(3)); items = @(@{ type = 'userMessage' }) }
+        New-HeartbeatTurn 'other-id' $dailyStart 'failed'
+        $manual
+        $noStart
+        New-HeartbeatTurn 'ambiguous' $dailyStart 'failed'
+        New-HeartbeatTurn 'ambiguous' $dailyStart 'interrupted'
+        $done
+        @{ status = 'interrupted'; startedAt = (Sec $dailyStart.AddMinutes(40)); items = @(@{ type = 'userMessage' }) }
+    )
+}
+[IO.File]::WriteAllText((Join-Path $root 'turns.json'), ($threads | ConvertTo-Json -Depth 12 -Compress), $utf8)
 [IO.File]::WriteAllText($fakeCodex, @"
-# 假的 codex：只认 app-server。把收到的每个请求的 method 记下来，按对话编号回答最后一轮的状态。
+# 模拟接口返回每条对话的所有轮次。
 if (`$args[0] -ne 'app-server') { exit 3 }
-`$turns = @{ 't-alpha' = 'completed'; 't-gamma' = 'failed'; 't-zeta' = 'inProgress'; 't-old' = 'failed'; 't-beta' = 'failed' }
+`$threads = [IO.File]::ReadAllText((Join-Path `$PSScriptRoot 'turns.json')) | ConvertFrom-Json
 while ((`$line = [Console]::In.ReadLine()) -ne `$null) {
     try { `$m = `$line | ConvertFrom-Json } catch { continue }
     Add-Content -LiteralPath '$codexLog' -Value ("{0} {1}" -f `$m.method, `$m.params.threadId)
     if (`$m.method -eq 'initialize') { [Console]::Out.WriteLine('{"id":' + `$m.id + ',"result":{}}') }
     elseif (`$m.method -eq 'thread/read') {
-        `$s = `$turns[`$m.params.threadId]
-        [Console]::Out.WriteLine('{"id":' + `$m.id + ',"result":{"thread":{"turns":[{"status":"failed","startedAt":1},{"status":"' + `$s + '","startedAt":$(Sec $now.AddMinutes(-50))}]}}}')
+        `$reply = @{ id = `$m.id; result = @{ thread = @{ turns = `$threads.(`$m.params.threadId) } } }
+        [Console]::Out.WriteLine((ConvertTo-Json -InputObject `$reply -Depth 12 -Compress))
     }
     [Console]::Out.Flush()
 }
@@ -203,8 +262,8 @@ $s1 = $raw1 | ConvertFrom-Json
 $local = $s1.projects | Where-Object { $_.id -eq "local" }
 Check "broken task is bad" ((Find-Task $s1 "win:\Mine-Broken").state -eq "bad") (Find-Task $s1 "win:\Mine-Broken").detail
 Check "bad task turns its group red" ($local.state -eq "bad")
-# 异常的：计划任务 2 个（出错、被中止）+ Claude 4 个（超时没跑、卡住、过了宽限期、没跑完就停）+ Codex 2 个（运行失败、超时没跑）。
-Check "counts.bad = 8 (card turns red)" ($s1.counts.bad -eq 8) "bad=$($s1.counts.bad)"
+# 异常的：计划任务 2 个，Claude 4 个，Codex 3 个（一次失败、两次中断）。
+Check "counts.bad = 9 (card turns red)" ($s1.counts.bad -eq 9) "bad=$($s1.counts.bad)"
 Check "disabled task is paused" ((Find-Task $s1 "win:\Mine-Disabled").state -eq "paused")
 Check "running task is ok" ((Find-Task $s1 "win:\Mine-Running").state -eq "ok")
 Check "never-run task is unknown (grey)" ((Find-Task $s1 "win:\Mine-NeverRun").state -eq "unknown")
@@ -212,7 +271,7 @@ Check "python in AppData + own script is kept" ($null -ne (Find-Task $s1 "win:\M
 Check "AppData updater excluded" ($null -eq (Find-Task $s1 "win:\Updater-InAppData"))
 Check "Program Files updater excluded" ($null -eq (Find-Task $s1 "win:\Updater-ProgramFiles"))
 $alpha = Find-Task $s1 "codex:alpha"
-Check "codex: last turn completed is ok" ($alpha.state -eq "ok" -and $alpha.detail -like "*跑完" -and -not $alpha.running_now) $alpha.detail
+Check "独立任务完成后，手动中断不影响结果" ($alpha.state -eq "ok" -and $alpha.detail -like "*跑完" -and -not $alpha.running_now) $alpha.detail
 Check "codex name not taken from prompt" ($alpha.name -eq "测试任务甲") $alpha.name
 Check "codex schedule in Chinese" ($alpha.schedule -eq "每天 09:15") $alpha.schedule
 Check "codex PAUSED is paused" ((Find-Task $s1 "codex:beta").state -eq "paused")
@@ -225,19 +284,31 @@ Check "0x41305 no schedule is unknown" ((Find-Task $s1 "win:\Mine-NoSchedule").s
 Check "0xC000013A shutdown is ok" ((Find-Task $s1 "win:\Mine-Shutdown").state -eq "ok")
 $gamma = Find-Task $s1 "codex:gamma"
 Check 'escaped triple quote in prompt does not leak' ($gamma.name -eq "测试任务丙") "$($gamma.name)"
-Check "codex: last turn failed is bad" ($gamma.state -eq "bad" -and $gamma.detail -like "*运行失败") $gamma.detail
+Check "独立任务失败后，手动成功不能掩盖失败" ($gamma.state -eq "bad" -and $gamma.detail -like "*运行失败") $gamma.detail
 Check "lowercase / duplicate rrule keys" ($gamma.schedule -eq "每 2 周（周一）") $gamma.schedule
 $delta = Find-Task $s1 "codex:delta"
 Check "''' literal prompt does not leak" ($delta.name -eq "delta 任务") "$($delta.name)"
-Check "codex: task missing from run records is unknown, not ok" ($delta.state -eq "unknown") $delta.detail
+Check "codex: task missing from run records defaults to green" ($delta.state -eq "ok") $delta.detail
 $eps = Find-Task $s1 "codex:epsilon"
-Check "codex: overdue (next run 1h ago) is bad" ($eps.state -eq "bad" -and $eps.detail -like "该在*跑，没有跑*") $eps.detail
+Check "codex: overdue alone stays green" ($eps.state -eq "ok" -and $eps.detail -like "*未确认运行结果") $eps.detail
 $zeta = Find-Task $s1 "codex:zeta"
 Check "codex: 10 min late is within grace, heartbeat thread running" ($zeta.state -eq "ok" -and $zeta.running_now -eq $true) $zeta.detail
 $eta = Find-Task $s1 "codex:eta"
-Check "codex: never ran is unknown" ($eta.state -eq "unknown" -and $eta.detail -eq "还没有运行过" -and $eta.schedule -eq "每天 09:00") "$($eta.detail) / $($eta.schedule)"
+Check "codex: never ran defaults to green" ($eta.state -eq "ok" -and $eta.detail -eq "还没有运行过" -and $eta.schedule -eq "每天 09:00") "$($eta.detail) / $($eta.schedule)"
+$daily = Find-Task $s1 "codex:daily"
+Check "09:10 定时完成后 09:43 手动中断，保留完成时间" ($daily.state -eq "ok" -and $daily.detail -like "*09:10 跑完" -and -not $daily.running_now) $daily.detail
+$cut = Find-Task $s1 "codex:cut"
+Check "定时中断后手动成功，仍显示原中断时间" ($cut.state -eq "bad" -and $cut.detail -like "*08:33 运行被中断") $cut.detail
+$live = Find-Task $s1 "codex:live"
+$halt = Find-Task $s1 "codex:halt"
+Check "末轮仍在执行时不提前报中断" ($live.state -eq "ok" -and $live.detail -like "*未确认运行结果" -and -not $live.can_fix) $live.detail
+Check "末轮已中断且不在执行时仍可修复" ($halt.state -eq "bad" -and $halt.detail -like "*09:03 运行被中断" -and $halt.can_fix) $halt.detail
+foreach ($id in ($unconfirmed + 'old-cron')) {
+    $t = Find-Task $s1 "codex:$id"
+    Check "缺少可靠的本轮证据，保持绿色并注明未确认 $id" ($t.state -eq "ok" -and -not $t.running_now -and $t.detail -match '读不到|未确认') $t.detail
+}
 $asked = @(Get-Content $codexLog -Encoding UTF8)
-Check "codex app-server: only read requests, paused not asked" (($asked -join "|") -eq "initialize |initialized |thread/read t-alpha|thread/read t-gamma|thread/read t-zeta") ($asked -join "|")
+Check "接口只读，共用对话只查一次，跳过暂停任务" (($asked -join "|") -eq 'initialize |initialized |thread/read t-alpha|thread/read t-gamma|thread/read t-halt|thread/read t-live|thread/read t-shared|thread/read t-zeta') ($asked -join "|")
 # Claude 的运行记录
 $t = Find-Task $s1 "claude:ran-ok"
 Check "claude: ran on time is ok" ($t.state -eq "ok" -and $t.detail -like "*跑完：一切正常" -and $t.name -eq "按时跑了" -and -not $t.running_now) $t.detail
@@ -264,8 +335,8 @@ Check "DTSTART + RRULE, BYMONTHDAY" ($delta.schedule -eq "每月 1 日") $delta.
 Check "SKILL.md without frontmatter shows no body" ((Find-Task $s1 "claude:no-frontmatter").detail -eq "运行记录在 Claude 应用里")
 Check "no scan problems" ($null -eq $s1.scan_problems -and $null -eq $s1.overall)
 Check "secret never appears in output" (-not $raw1.Contains($secret) -and -not $raw1.Contains("LEAK"))
-# 计划任务 8 + Claude 11（清单里 9 个 + 只有说明文件的 2 个）+ Codex 7。
-Check "total = 26" ($s1.counts.total -eq 26) "total=$($s1.counts.total)"
+# 计划任务 8 + Claude 11（清单里 9 个 + 只有说明文件的 2 个）+ Codex 17。
+Check "total = 36" ($s1.counts.total -eq 36) "total=$($s1.counts.total)"
 
 # 2. 隐藏两个任务（写进测试文件夹的 state.json，等于“保存后重启程序”）。
 [IO.File]::WriteAllText((Join-Path $support "state.json"), '{ "pinned": false, "hidden_tasks": ["win:\\Mine-Broken", "codex:beta"] }', $utf8)
@@ -274,9 +345,9 @@ $code = Invoke-Dump $out2
 $s2 = [IO.File]::ReadAllText($out2) | ConvertFrom-Json
 Check "dump exit code (hidden)" ($code -eq 0)
 Check "hidden task gone" ($null -eq (Find-Task $s2 "win:\Mine-Broken") -and $null -eq (Find-Task $s2 "codex:beta"))
-Check "total = 24 after hiding" ($s2.counts.total -eq 24) "total=$($s2.counts.total)"
+Check "total = 34 after hiding" ($s2.counts.total -eq 34) "total=$($s2.counts.total)"
 # 隐藏了一个异常任务，所以只少 1 个。
-Check "bad count drops after hiding the broken task" ($s2.counts.bad -eq 7) "bad=$($s2.counts.bad)"
+Check "bad count drops after hiding the broken task" ($s2.counts.bad -eq 8) "bad=$($s2.counts.bad)"
 Remove-Item (Join-Path $support "state.json")
 
 # 3. 计划任务读取失败（测试文件坏了）：这一类显示“扫描失败”，另外两类照样在，卡片变成异常而不是“正常”。

@@ -112,11 +112,15 @@ try {
 
     # 装好的程序能启动、能出图（用的是自带的运行库）。
     $ErrorActionPreference = "Continue"
-    $gate = (& (Join-Path $sinst "TaskDeck.exe") --check-gate 2>&1 | ForEach-Object { "$_" }) -join " "
-    $gateCode = $LASTEXITCODE
-    $png = Join-Path $root "render-normal.png"
-    $render = (& (Join-Path $sinst "TaskDeck.exe") --render $png --state normal 2>&1 | ForEach-Object { "$_" }) -join " "
-    $renderCode = $LASTEXITCODE
+    # 开始菜单快捷方式的工作目录就是安装目录。从外面启动会漏掉缺少依赖清单的故障。
+    Push-Location -LiteralPath $sinst
+    try {
+        $gate = (& (Join-Path $sinst "TaskDeck.exe") --check-gate 2>&1 | ForEach-Object { "$_" }) -join " "
+        $gateCode = $LASTEXITCODE
+        $png = Join-Path $root "render-normal.png"
+        $render = (& (Join-Path $sinst "TaskDeck.exe") --render $png --state normal 2>&1 | ForEach-Object { "$_" }) -join " "
+        $renderCode = $LASTEXITCODE
+    } finally { Pop-Location }
     $ErrorActionPreference = "Stop"
     Check "setup install: program runs (--check-gate)" ($gateCode -eq 0 -and $gate -like "gate ok*") $gate
     Check "setup install: program renders a card" ($renderCode -eq 0 -and (Test-Path -LiteralPath $png) -and (Get-Item -LiteralPath $png).Length -gt 5000) ("{0} bytes {1}" -f $(if (Test-Path -LiteralPath $png) { (Get-Item -LiteralPath $png).Length } else { 0 }), $render.Substring(0, [Math]::Min(160, $render.Length)))
@@ -126,7 +130,7 @@ try {
     Set-Content -LiteralPath (Join-Path $sinst "旧版本留下的.dll") "old"
     Set-Content -LiteralPath (Join-Path $sinst "web\deck.js") "// 旧的"
     $sdata | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null; Set-Content (Join-Path $_ "keep.txt") "x" }
-    $deck = Start-Process -FilePath (Join-Path $sinst "TaskDeck.exe") -PassThru
+    $deck = Start-Process -FilePath (Join-Path $sinst "TaskDeck.exe") -WorkingDirectory $sinst -PassThru
     Start-Sleep -Seconds 8
     $deck.Refresh()
     $clr = try { ($deck.Modules | Where-Object { $_.ModuleName -eq "coreclr.dll" } | Select-Object -First 1).FileName } catch { "" }

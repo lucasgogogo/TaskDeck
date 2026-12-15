@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -53,11 +54,51 @@ static class Ai
         var fake = Environment.GetEnvironmentVariable("TASKDECK_AI_TOOL");
         if (string.IsNullOrWhiteSpace(fake) && engine.Id == "claude") fake = Environment.GetEnvironmentVariable("TASKDECK_CLAUDE");
         if (!string.IsNullOrWhiteSpace(fake)) return File.Exists(fake) ? fake : null;
+        // 优先使用桌面版自带的工具，避免残留的 npm 外壳指向已经卸掉的旧版本。
+        if (engine.Id == "codex" && DesktopCodex() is string bundled) return bundled;
         foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
             foreach (var dir in SearchDirs())
             {
                 try { var candidate = Path.Combine(dir, engine.Tool + ext); if (File.Exists(candidate)) return candidate; } catch { }
             }
+        return null;
+    }
+
+    // 从桌面启动工卡时，PATH 里通常没有商店版 Codex 附带的命令行。
+    // 通过 Windows 查询当前用户的已注册包，每次更新后安装目录都会变。
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetPackagesByPackageFamily(string family, ref uint count, [Out] IntPtr[]? names,
+        ref uint length, IntPtr buffer);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetPackagePathByFullName(string name, ref uint length, [Out] StringBuilder? path);
+
+    static string? DesktopCodex()
+    {
+        const string family = "OpenAI.Codex_2p2nqsd0c76g0";
+        const int moreSpace = 122;
+        uint count = 0, length = 0;
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            if (GetPackagesByPackageFamily(family, ref count, null, ref length, buffer) != moreSpace ||
+                count == 0 || length == 0) return null;
+            var names = new IntPtr[count];
+            buffer = Marshal.AllocHGlobal(checked((int)length * sizeof(char)));
+            if (GetPackagesByPackageFamily(family, ref count, names, ref length, buffer) != 0) return null;
+            foreach (var p in names)
+            {
+                if (Marshal.PtrToStringUni(p) is not string name) continue;
+                uint size = 0;
+                if (GetPackagePathByFullName(name, ref size, null) != moreSpace) continue;
+                var path = new StringBuilder(checked((int)size));
+                if (GetPackagePathByFullName(name, ref size, path) != 0) continue;
+                var exe = Path.Combine(path.ToString(), "app", "resources", "codex.exe");
+                if (File.Exists(exe)) return exe;
+            }
+        }
+        catch (EntryPointNotFoundException) { }
+        finally { Marshal.FreeHGlobal(buffer); }
         return null;
     }
 

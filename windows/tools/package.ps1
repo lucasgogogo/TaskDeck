@@ -12,7 +12,7 @@ $stage = Join-Path $repo "build\package"
 $app = Join-Path $stage "TaskDeck"
 $utf8 = New-Object Text.UTF8Encoding $false
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "build.ps1") -Out "build\package\TaskDeck" | Out-Null
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "build.ps1") -Out "build\package\TaskDeck" -Offline | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $app "TaskDeck.exe"))) { Write-Output "编译失败"; Write-Output "FAIL"; exit 1 }
 # 调试符号、WebView2 的开发文档（.xml）不发出去。
 Get-ChildItem $app -Recurse -Include *.pdb, *.xml | Remove-Item -Force
@@ -63,52 +63,25 @@ $count = Write-FileList $zip (Join-Path $dist "TaskDeck-Windows-$version.files.t
 Write-Output ("zip：{0} 个文件，{1:0.0} MB" -f $count, ((Get-Item $zip).Length / 1MB))
 
 # ---------- 安装程序 TaskDeck-Setup-<版本>.exe ----------
-# 主程序编出来是“依赖运行库”的（build.ps1 用 --self-contained false），同事电脑没装 .NET 8 就打不开。
-# 正规做法是 dotnet publish --self-contained，但那要从网上下运行库包，这里不许下载。
-# 所以把这台电脑上已经装好的 .NET 8 运行库（和 SDK 在一起的那份）原样放进程序文件夹，
-# 再把 runtimeconfig 改成“运行库就在旁边”（includedFrameworks）。启动器看到旁边有 hostfxr.dll 就不去找系统里装的了。
+# 从开始菜单或程序目录打开时，缺少完整的依赖清单会让运行库误以为自己是命令行启动器。
+# 使用本地缓存离线生成自包含程序和配套清单。压缩包仍保留依赖外部运行库的版本。
 $setupStage = Join-Path $repo "build\package-setup"
 $payload = Join-Path $setupStage "TaskDeck"
 if (Test-Path $setupStage) { Remove-Item -Recurse -Force $setupStage }
 New-Item -ItemType Directory -Force $setupStage | Out-Null
-Copy-Item -Recurse $app $payload
-
 $dotnetExe = Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"
-if (-not (Test-Path $dotnetExe)) { $dotnetExe = (Get-Command dotnet -ErrorAction SilentlyContinue).Source }
-$dotnetRoot = if ($dotnetExe) { Split-Path $dotnetExe } else { "" }
-$rtVersion = ""
-if ($dotnetRoot) {
-    $rtVersion = Get-ChildItem (Join-Path $dotnetRoot "shared\Microsoft.WindowsDesktop.App") -Directory -Filter "8.*" -ErrorAction SilentlyContinue |
-        Where-Object { (Test-Path (Join-Path $dotnetRoot "shared\Microsoft.NETCore.App\$($_.Name)\coreclr.dll")) -and (Test-Path (Join-Path $dotnetRoot "host\fxr\$($_.Name)\hostfxr.dll")) } |
-        Sort-Object { [version]$_.Name } | Select-Object -Last 1 -ExpandProperty Name
+if (-not (Test-Path $dotnetExe)) { $dotnetExe = (Get-Command dotnet -ErrorAction Stop).Source }
+$dotnetRoot = Split-Path $dotnetExe
+$cache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE ".nuget\packages" }
+& $dotnetExe publish (Join-Path $repo "src\TaskDeck\TaskDeck.csproj") -c Release -r win-x64 --self-contained true -o $payload --source $cache -p:NuGetAudit=false -p:PublishDocumentationFiles=false -nologo
+if ($LASTEXITCODE -ne 0) { throw "无法离线打包，请检查本机缓存中的 .NET 8 桌面运行库包。" }
+Copy-Item -Recurse (Join-Path $app "web") $payload
+$rc = Get-Content -Raw (Join-Path $payload "TaskDeck.runtimeconfig.json") | ConvertFrom-Json
+$rtVersion = ($rc.runtimeOptions.includedFrameworks | Where-Object { $_.name -eq 'Microsoft.WindowsDesktop.App' }).version
+if (!$rtVersion) { throw "未生成自包含运行库配置" }
+foreach ($name in "TaskDeck.dll","TaskDeck.exe","TaskDeck.deps.json") {
+    if (Test-HasText (Join-Path $payload $name) ([regex]::Escape($env:USERPROFILE))) { $bad += "$name 含本机用户路径" }
 }
-if (-not $rtVersion) { Write-Output "没找到本机的 .NET 8 桌面运行库（$dotnetRoot\shared），做不了自带运行库的安装程序"; Write-Output "FAIL"; exit 1 }
-# 先放基础运行库，再放桌面运行库：两边重名的三个文件（System.Drawing.dll、WindowsBase.dll、Microsoft.VisualBasic.dll）以桌面运行库的为准，
-# 和正规的自包含发布一样。界面语言资源只带中文（其余语言用不上，csproj 里程序自己也只留了一种）。
-$runtimeNames = @{}
-foreach ($fw in "Microsoft.NETCore.App", "Microsoft.WindowsDesktop.App") {
-    $dir = Join-Path $dotnetRoot "shared\$fw\$rtVersion"
-    foreach ($f in Get-ChildItem $dir -File | Where-Object { $_.Extension -eq ".dll" }) {
-        if ((Test-Path (Join-Path $payload $f.Name)) -and -not $runtimeNames.ContainsKey("\" + $f.Name)) { $bad += "运行库的 $($f.Name) 和程序自己的文件重名" }
-        Copy-Item -Force $f.FullName $payload; $runtimeNames["\" + $f.Name] = 1
-    }
-    foreach ($lang in "zh-Hans", "zh-Hant") {
-        $ld = Join-Path $dir $lang
-        if (Test-Path $ld) {
-            New-Item -ItemType Directory -Force (Join-Path $payload $lang) | Out-Null
-            foreach ($f in Get-ChildItem $ld -File -Filter *.dll) { Copy-Item -Force $f.FullName (Join-Path $payload $lang); $runtimeNames["\$lang\" + $f.Name] = 1 }
-        }
-    }
-}
-Copy-Item -Force (Join-Path $dotnetRoot "host\fxr\$rtVersion\hostfxr.dll") $payload; $runtimeNames["\hostfxr.dll"] = 1
-$rcPath = Join-Path $payload "TaskDeck.runtimeconfig.json"
-$rc = Get-Content -Raw $rcPath | ConvertFrom-Json
-$rc.runtimeOptions.PSObject.Properties.Remove("frameworks")
-$rc.runtimeOptions | Add-Member includedFrameworks @(@{ name = "Microsoft.NETCore.App"; version = $rtVersion }, @{ name = "Microsoft.WindowsDesktop.App"; version = $rtVersion })
-[IO.File]::WriteAllText($rcPath, ($rc | ConvertTo-Json -Depth 8), $utf8)
-# deps.json 里只列了程序自己的几个库。留着它，启动器就只认里面列的文件，找不到旁边的运行库；
-# 删掉以后启动器改成“文件夹里的 dll 都算”，正好是这里要的。
-Remove-Item -Force (Join-Path $payload "TaskDeck.deps.json")
 # 许可和说明。微软运行库的许可文件一起带上。
 Copy-Item -Force $license (Join-Path $payload "LICENSE.txt")
 Copy-Item -Force (Join-Path $repo "package\说明.txt") (Join-Path $payload "说明.txt")
@@ -152,10 +125,9 @@ if (-not (Invoke-Csc $uninstaller "")) { Write-Output "卸载器没编过"; Writ
 # 安装程序里的东西同样过白名单：程序自己的文件、运行库的文件、许可说明和卸载器，别的都不许有。
 Get-ChildItem $payload -Recurse -File | ForEach-Object {
     $rel = $_.FullName.Substring($payload.Length)
-    if ($rel -eq "\TaskDeck.deps.json") { $bad += "deps.json 没删掉" }
-    elseif (-not ($runtimeNames.ContainsKey($rel) -or $extras -contains $rel -or $rel -match $allowed)) { $bad += "安装程序里不在白名单里：$rel" }
+    if (-not ($rel -match '^\\zh-Han[st]\\[^\\]+\.resources\.dll$' -or $extras -contains $rel -or $rel -match $allowed)) { $bad += "安装程序里不在白名单里：$rel" }
 }
-foreach ($need in "TaskDeck.exe", "TaskDeck.dll", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "System.Windows.Forms.dll", "LICENSE.txt", "说明.txt", "TaskDeck-Uninstall.exe") {
+foreach ($need in "TaskDeck.exe", "TaskDeck.dll", "TaskDeck.deps.json", "coreclr.dll", "hostfxr.dll", "hostpolicy.dll", "System.Windows.Forms.dll", "LICENSE.txt", "说明.txt", "TaskDeck-Uninstall.exe") {
     if (-not (Test-Path (Join-Path $payload $need))) { $bad += "安装程序里少了 $need" }
 }
 # 安装窗口上的字都在卸载器这个小 exe 里（安装程序是同一份代码）：不许有原作者的名字，也不许有本机用户路径。
@@ -173,7 +145,9 @@ $probe = Join-Path $setupStage "probe-support"
 New-Item -ItemType Directory -Force $probe | Out-Null
 $keep = $env:TASKDECK_SUPPORT_DIR; $env:TASKDECK_SUPPORT_DIR = $probe
 $ErrorActionPreference = "Continue"
-$gate = (& (Join-Path $payload "TaskDeck.exe") --check-gate 2>&1 | ForEach-Object { "$_" }) -join " "
+Push-Location -LiteralPath $payload
+try { $gate = (& (Join-Path $payload "TaskDeck.exe") --check-gate 2>&1 | ForEach-Object { "$_" }) -join " " }
+finally { Pop-Location }
 $ErrorActionPreference = "Stop"
 $env:TASKDECK_SUPPORT_DIR = $keep
 if ($gate -notlike "gate ok*") { $bad += "带上运行库的程序启动不了：$gate" }

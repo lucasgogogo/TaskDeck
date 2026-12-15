@@ -440,7 +440,7 @@ sealed partial class DeckForm : Form
         // 还没有数据（第一次扫描没完成、status_file 读不到）时，也先把名字和头像填上。
         var push = snapshot.Length == 0 ? "" : $"window.__push && window.__push({snapshot}); ";
         if (snapshot.Length > 0) lastPushed = snapshot;
-        _ = web.CoreWebView2.ExecuteScriptAsync($"{push}{Snapshot.OperatorScript(config)} true");
+        _ = web.CoreWebView2.ExecuteScriptAsync($"{Snapshot.OperatorScript(config)} {push} true");
         full?.Push(snapshot);
         AfterPush(true);   // 数据变了：开着的待办、回顾、每日总结板原地刷新（和苹果版一样，不只是强制推送时）
     }
@@ -525,6 +525,7 @@ sealed partial class DeckForm : Form
     {
         menu.Items.Clear();
         menu.Items.Add("打开完整工作台", null, (_, _) => OpenFull());
+        AddEngineMenu();
         menu.Items.Add("打开随手记", null, (_, _) => _ = ToggleBoardAsync("memo"));   // 和苹果版一样：开着时再点就收回
         // 顺序照苹果版：上班/下班、改今天的上下班时间、（录音）、立刻重新读取。
         var duty = new ToolStripMenuItem("上班");
@@ -562,6 +563,98 @@ sealed partial class DeckForm : Form
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => Close());
         menu.Opening += (_, _) => login.Checked = Startup.IsEnabled();
+    }
+
+    AiEngine? checkingEngine;
+    readonly ToolStripMenuItem engineMenu = new();
+
+    void AddEngineMenu()
+    {
+        menu.Items.Add(engineMenu);
+        var hint = new ToolStripMenuItem { Enabled = false };
+        engineMenu.DropDownItems.Add(hint);
+        engineMenu.DropDownItems.Add(new ToolStripMenuItem("用于修复、总结和邮件筛选") { Enabled = false });
+        engineMenu.DropDownItems.Add(new ToolStripSeparator());
+        foreach (var engine in Ai.Engines)
+        {
+            var item = new ToolStripMenuItem(engine.Name) { Tag = engine };
+            item.Click += async (_, _) => await ChooseEngineAsync(engine);
+            engineMenu.DropDownItems.Add(item);
+        }
+        engineMenu.DropDownItems.Add(new ToolStripSeparator());
+        engineMenu.DropDownItems.Add("安装、登录或试连…", null, (_, _) => OpenEngineSettings(null));
+        void RefreshMenu()
+        {
+            var current = Ai.Engine(config.AiEngine) ?? Ai.Engines[0];
+            engineMenu.Enabled = checkingEngine == null;
+            engineMenu.Text = checkingEngine == null ? $"切换 AI 模型（当前：{current.Name}）" : $"正在试连 {checkingEngine.Name}…";
+            hint.Text = setupForm is { IsDisposed: false } ? "设置已打开，请在第 03 项保存" : "点选后试连，连通后自动切换";
+            foreach (ToolStripItem item in engineMenu.DropDownItems)
+                if (item is ToolStripMenuItem { Tag: AiEngine engine } option)
+                    option.Checked = engine == current;
+        }
+        RefreshMenu();
+        menu.Opening += (_, _) => RefreshMenu();
+    }
+
+    void OpenEngineSettings(AiEngine? engine)
+    {
+        OpenSetup();
+        setupForm?.FocusEngine(engine?.Id);
+    }
+
+    async Task ChooseEngineAsync(AiEngine engine)
+    {
+        if (checkingEngine != null) return;
+        // 已经打开的设置页里可能有还没存的内容，交给同一个窗口保存，避免两处互相覆盖。
+        if (setupForm is { IsDisposed: false }) { OpenEngineSettings(engine); return; }
+        if (config.AiEngine == engine.Id) return;
+        checkingEngine = engine;
+        try
+        {
+            full?.Push(lastPushed);
+            if (!await Task.Run(() => Ai.Locate(engine) != null))
+            {
+                checkingEngine = null;
+                if (!IsDisposed) OpenEngineSettings(engine);
+                return;
+            }
+            if (IsDisposed) return;
+            EngineNotice($"正在试连 {engine.Name}，连通后自动切换。");
+            var result = await Task.Run(() => Ai.Test(engine.Id));
+            if (IsDisposed) return;
+            if (!result.Ok)
+            {
+                EngineNotice($"{engine.Name} 没连通，保留原选择。请在“切换 AI 模型”里检查登录或试连。", true);
+                return;
+            }
+            var fresh = Config.Load();
+            if (fresh.LoadProblem != null) throw new InvalidOperationException(fresh.LoadProblem);
+            if (fresh.AiEngine != config.AiEngine)
+            {
+                EngineNotice("试连期间设置已改变，保留最新选择。", true);
+                config = fresh;
+            }
+            else
+            {
+                fresh.AiEngine = engine.Id;
+                fresh.Save();
+                config = fresh;
+                EngineNotice($"已切换到 {engine.Name}。之后的修复、总结和邮件筛选都会用它。");
+            }
+        }
+        catch (Exception ex) { EngineNotice($"切换时出错。{ex.Message}", true); }
+        finally
+        {
+            checkingEngine = null;
+            if (!IsDisposed) Push(true);
+        }
+    }
+
+    void EngineNotice(string message, bool warning = false)
+    {
+        if (IsDisposed || Paths.IsTestDir) return;
+        tray.ShowBalloonTip(6000, "TaskDeck 工卡", message, warning ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
     // MARK: 上下班（REQ-13，照苹果版 toggleDuty / askForgottenEnd / editDuty / pushDutyState）
@@ -741,7 +834,8 @@ sealed partial class DeckForm : Form
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
             return;
         }
-        if (full == null || full.IsDisposed) full = new FullPageForm(design, () => lastPushed, () => Snapshot.OperatorScript(config) + TodoStore.Script(), OnHostMessage);
+        if (full == null || full.IsDisposed) full = new FullPageForm(design, () => lastPushed,
+            () => $"window.__checkingEngine={Json.Str(checkingEngine?.Name ?? "")};" + Snapshot.OperatorScript(config) + TodoStore.Script(), OnHostMessage);
         full.Show();
         if (!Paths.IsTestDir) full.Activate();   // 测试文件夹里不抢键盘
     }

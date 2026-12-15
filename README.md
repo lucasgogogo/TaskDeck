@@ -1,21 +1,42 @@
 # TaskDeck 工卡（Mac 与 Windows）
 
-一张钉在桌面上的小卡片，一眼看出这台电脑上的自动任务是不是都在正常跑。哪个任务出错，整张卡变红；点一下，可以叫你自己的 AI 在后台去修。Mac 与 Windows 的源码、安装包都在这个仓库。
+一张桌面工卡，帮你盯住自动任务、记下会议决定、整理一天的工作。支持 Mac 和 Windows，源码和安装包都在这里。
 
 ## 下载：先看你用的电脑
 
 | 系统 | 下载文件 | 安装方法 |
 | --- | --- | --- |
-| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.1.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.13/TaskDeck-Setup-0.2.1.exe) | 双击安装程序，按提示安装；程序自带 .NET 8 运行库。 |
-| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.13/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
+| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.3.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-Setup-0.2.3.exe) | 双击安装，已包含 .NET 8 桌面运行库。 |
+| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
 
-Windows 也可下载 [压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.13/TaskDeck-Windows-0.2.1.zip)，解压后双击“安装.bat”；这条方式要求电脑已安装 .NET 8 桌面运行库。以后更新请查看[最新版本的下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)。Windows 源码和构建说明在 [windows/README.md](windows/README.md)，Mac 源码在 `src/`。
+已安装 .NET 8 桌面运行库的 Windows 用户也可下载[压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-Windows-0.2.3.zip)，解压后双击“安装.bat”。收藏[最新版下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)，以后更新都用这个地址。Mac 沿用 12 月 11 日的安装包，已经安装的用户无需重复安装。
 
-Windows 版读取 Windows 计划任务、Claude 定时任务和 Codex 自动任务；邮件对接经典 Outlook。下面的 Mac 功能说明中涉及“邮件”App、Homebrew、macOS 菜单栏等内容，仅适用于 Mac。
+## 一张工卡能帮你做什么
+
+- **桌面工卡**　把工卡钉在桌面，瞄一眼就知道哪件事需要你处理。
+- **自动巡查**　每 5 分钟检查一次电脑上的定时任务、Claude 定时任务和 Codex 自动任务，省去逐个打开应用查看的时间。
+- **故障提醒**　任务出错时卡片变红，点开就能看到哪一项出了问题。
+- **减少误报**　Windows 版会区分 Codex 自动运行和手动聊天，中断一次追问也不会把已完成的任务标成失败。
+- **一键求助**　点一下出错的任务，就能把故障信息交给你选的智能助手排查。
+- **五种助手**　支持 Claude、Codex、Kimi、DeepSeek 和 Grok，Windows 用户右键就能切换。
+- **邮件提醒**　接入邮箱后，可以让助手挑出值得先看的邮件，集中放进「等你处理」。
+- **随手记**　灵感来了就在卡片上记一笔，私密内容还能加密保存。
+- **待办清单**　把自己写下的事项和录音里整理出的待办放在一起，做完一件勾掉一件。
+- **工时统计**　上班和下班各点一下，今天工作了多久就有了记录。
+- **录音回顾**　你点了才开始录音，声音留在电脑里，转成文字后可以按小时回看重点。
+- **会议纪要**　从录音中整理参会人、决定和后续分工，跨小时的同一场会也能合成一份纪要。
+- **每日总结**　把一天的录音回顾整理成一份总结，写日报时有现成的要点可用。
+- **三套外观**　苹果风、EVA 和 Loopy 随时切换，换个样子也能沿用原来的数据。
+
+**Windows 任务状态**　绿色也可能只表示任务已启用。计划时间已过但找不到对应运行记录时，请查看任务详情里的「未确认运行结果」。
+
+**数据与权限**　录音转文字在本机完成。选好助手并装好转文字工具后，工卡会自动把文字稿交给所选服务生成总结。智能邮件筛选会发送发件人、主题和部分正文。只对信任的任务发起修复，部分助手可以直接运行命令和修改文件。
+
+Windows 版支持经典 Outlook，详见 [Windows 安装与使用说明](windows/README.md)。下面的详细操作以 Mac 为例，Mac 源码在 `src/`。
 
 <img src="docs/screenshot.png" width="320" alt="TaskDeck 工卡：13 个任务里有 1 个出错，整张卡变成红色">
 
-## 它会做什么
+## Mac 版功能详解
 
 - **自动找任务，不用手填。** 每 5 分钟扫一遍这台电脑上的三类任务：
   - macOS 本机定时任务（`~/Library/LaunchAgents` 里指向你自己文件的那些，系统和软件自带的不算）。能看出上次是成功还是出错。

@@ -50,6 +50,7 @@ sealed partial class DeckForm
         if (type == "settings") { OpenSetup(); return; }
         // 叫 AI 来修：接的是现成状态文件时不在这里修。
         if (type != "request" || id.Length == 0 || Snapshot.UsesStatusFile(config) || body["data"] is not JsonObject data || Txt(data["action"]) != "fix") return;
+        if (checkingEngine != null) { EngineNotice($"正在试连 {checkingEngine.Name}，请在连通后再点修复。"); return; }
         var taskId = Txt(data["task_id"]);
         if (taskId.Length == 0) return;
         JsonObject? task = null;

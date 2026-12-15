@@ -46,7 +46,11 @@ sealed partial class DeckForm
                 }
             }
             if (TestEnv("TASKDECK_TOUR_SELFTEST") != null) await TourAsync(lines);
-            if (TestEnv("TASKDECK_FIX_SELFTEST") != null) await FixSelfTestAsync(lines);
+            if (TestEnv("TASKDECK_FIX_SELFTEST") is string mode)
+            {
+                if (mode is "switch" or "reopen") await EngineSelfTestAsync(lines, mode);
+                else await FixSelfTestAsync(lines);
+            }
             if (TestEnv("TASKDECK_IGNORE_SELFTEST") != null) await IgnoreSelfTestAsync(lines);
             if (TestEnv("TASKDECK_MEETING_DELETE_SELFTEST") != null) await MeetingDeleteSelfTestAsync(lines);
             if (TestEnv("TASKDECK_DAILY_DELETE_SELFTEST") != null) await DailyDeleteSelfTestAsync(lines);
@@ -290,6 +294,94 @@ sealed partial class DeckForm
     }
 
     // MARK: 叫 AI 来修
+
+    async Task EngineSelfTestAsync(List<string> lines, string mode)
+    {
+        if (!Paths.IsTestDir || !File.Exists(TestEnv("TASKDECK_AI_TOOL")) || !File.Exists(TestEnv("TASKDECK_MAIL_FIXTURE"))
+            || !Directory.Exists(TestEnv("TASKDECK_HOME")) || !File.Exists(TestEnv("TASKDECK_SCHEDULED_FIXTURE")))
+            throw new InvalidOperationException("切换自检需要临时数据、模拟任务、邮箱和助手。");
+        void Check(bool ok, string what)
+        {
+            lines.Add($"engine_{mode} {what} {(ok ? "PASS" : "FAIL")}");
+            if (!ok) throw new InvalidOperationException(what);
+        }
+        const string button = "document.querySelector('button.ctl[data-kind=\"fix\"]')";
+        async Task MenuAsync(string current, string? pick)
+        {
+            foreach (var type in new[] { "mousePressed", "mouseReleased" })
+                await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    new JsonObject { ["type"] = type, ["x"] = 100, ["y"] = 100, ["button"] = "right", ["buttons"] = type == "mousePressed" ? 2 : 0, ["clickCount"] = 1 }.ToJsonString());
+            for (int i = 0; i < 40 && !menu.Visible; i++) await Task.Delay(100);
+            Check(menu.Visible, "right-click");
+            engineMenu.ShowDropDown();
+            await Task.Delay(400);
+            var sub = engineMenu.DropDown;
+            var choices = sub.Items.OfType<ToolStripMenuItem>().Where(x => x.Tag is AiEngine).ToList();
+            Check(sub.Visible && choices.Count == 5 && choices.Single(x => x.Checked).Tag is AiEngine e && e.Id == current, "checked=" + current);
+            if (pick == null)
+            {
+                Directory.CreateDirectory(ShotsDir);
+                using var bmp = new Bitmap(menu.Width + sub.Width, Math.Max(menu.Height, sub.Height + engineMenu.Bounds.Top));
+                using (var g = Graphics.FromImage(bmp)) g.Clear(Color.White);
+                menu.DrawToBitmap(bmp, new Rectangle(Point.Empty, menu.Size));
+                sub.DrawToBitmap(bmp, new Rectangle(menu.Width, engineMenu.Bounds.Top, sub.Width, sub.Height));
+                bmp.Save(Path.Combine(ShotsDir, "engine-menu.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            else if (pick == "settings") sub.Items[sub.Items.Count - 1].PerformClick();
+            else choices.Single(x => ((AiEngine)x.Tag!).Id == pick).PerformClick();
+            menu.Close();
+            if (pick == "codex")
+            {
+                for (int i = 0; i < 20 && await full!.EvalAsync(button + "?.disabled") != "true"; i++) await Task.Delay(30);
+                Check(await full!.EvalAsync(button + "?.disabled") == "true", "old-repair-disabled");
+            }
+            for (int i = 0; i < 150 && checkingEngine != null; i++) await Task.Delay(100);
+            Check(checkingEngine == null, "picked=" + (pick ?? "none"));
+        }
+        OpenFull();
+        if (full == null) throw new InvalidOperationException("没有打开工作台");
+        async Task LabelAsync(string who)
+        {
+            string label = "";
+            for (int i = 0; i < 100; i++)
+            {
+                label = Str(await full.EvalAsync(button + "?.textContent || ''"));
+                if (label.Contains(who)) break;
+                await Task.Delay(150);
+            }
+            Check(label.Contains(who), "button=" + label);
+        }
+        if (mode == "switch")
+        {
+            await LabelAsync("Claude");
+            await MenuAsync("claude", "codex");
+            Check(config.AiEngine == "codex" && Config.Load().AiEngine == "codex", "saved");
+            await LabelAsync("Codex");
+            await MenuAsync("codex", "grok"); // 假工具对这一次试连返回失败
+            Check(config.AiEngine == "codex" && Config.Load().AiEngine == "codex", "failed-trial-kept-codex");
+            await LabelAsync("Codex");
+            await MenuAsync("codex", "settings");
+            Check(setupForm != null && await setupForm.CheckEngineAsync("codex", ShotsDir), "settings-step-03");
+            setupForm!.Close();
+            return;
+        }
+        await LabelAsync("Codex");
+        await MenuAsync("codex", null);
+        for (int i = 0; i < 100 && await full.EvalAsync("document.querySelector('#boot')?.hidden") != "true"; i++) await Task.Delay(150);
+        await full.EvalAsync("for (let p = " + button + "; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;true");
+        await full.EvalAsync(button + ".scrollIntoView({block:'center'});true");
+        await Task.Delay(700);
+        Check(await full.EvalAsync("(()=>{let b=" + button + ",r=b.getBoundingClientRect();return !b.disabled && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()") == "true", "button-visible");
+        await SaveFullShotAsync("engine-button");
+        await full.EvalAsync(button + ".click();true");
+        for (int i = 0; i < 30 && !Str(await full.EvalAsync("document.querySelector('.op-word')?.textContent || ''")).Contains("Codex"); i++)
+            await Task.Delay(100);
+        var running = Str(await full.EvalAsync("document.querySelector('.op-word')?.textContent || ''"));
+        Check(running == "Codex 正在修", "running=" + running);
+        await SaveFullShotAsync("engine-running");
+        for (int i = 0; i < 150 && Repairs.Load().LastOrDefault()?.status != "done"; i++) await Task.Delay(100);
+        Check(Repairs.Load().LastOrDefault() is { action_name: "叫 Codex 来修", status: "done" }, "codex-repair");
+    }
 
     async Task FixSelfTestAsync(List<string> lines)
     {
