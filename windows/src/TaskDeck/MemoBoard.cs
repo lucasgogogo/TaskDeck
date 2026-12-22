@@ -165,14 +165,12 @@ sealed class MemoController
         {
             try
             {
-                var collect = run("window.__memoCollect ? JSON.stringify(window.__memoCollect() || null) : 'null'");
-                var done = await Task.WhenAny(collect, Task.Delay(3000));
-                if (done == collect)
-                {
-                    var text = JsonSerializer.Deserialize<string>(collect.Result) ?? "null";
-                    // null：网页还没拿到内容，或者打开以后什么都没改。都不用存。
-                    if (text != "null" && JsonNode.Parse(text) is JsonObject node) ok = Save(FromPage(node), pw);
-                }
+                // 只有网页明确回传字符串 "null" 才表示无需保存。超时、脚本异常、内容缺失均保留编辑器。
+                var result = await run("JSON.stringify(window.__memoCollect() || null)").WaitAsync(TimeSpan.FromSeconds(3));
+                var text = JsonSerializer.Deserialize<string>(result);
+                if (text != "null")
+                    ok = text != null && JsonNode.Parse(text) is JsonObject node &&
+                        node["draft"] is JsonObject && node["notes"] is JsonArray && Save(FromPage(node), pw);
             }
             catch { ok = false; }
         }

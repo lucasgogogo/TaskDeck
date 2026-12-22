@@ -9,7 +9,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>TaskDeck</AssemblyName>
     <RootNamespace>TaskDeck</RootNamespace>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <SatelliteResourceLanguages Condition="'$(SelfContained)' == 'true'">zh-Hans;zh-Hant</SatelliteResourceLanguages>
     <!-- WebView2 包里自带的 WPF 版本引用了旧版 WindowsBase，本程序只用 WinForms 版，这条版本冲突警告无影响。 -->

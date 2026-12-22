@@ -6,6 +6,7 @@ namespace TaskDeck;
 static class Snapshot
 {
     static string lastStatusPath = "", lastValidStatus = "";
+    public static bool StatusFileUnavailable { get; private set; }
     // 设置里填了 status_file（或带 TASKDECK_STATUS）时照苹果版直接用那个文件，不扫描。
     public static bool UsesStatusFile(Config config) =>
         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TASKDECK_STATUS") ?? config.StatusFile);
@@ -13,6 +14,7 @@ static class Snapshot
     // 全部任务（没去掉隐藏的）。scan=false 时只拿上次的扫描结果，不扫（工卡界面线程用，不会卡）。
     public static string All(Config config, bool scan = true, bool force = false)
     {
+        StatusFileUnavailable = false;
         var path = Environment.GetEnvironmentVariable("TASKDECK_STATUS") ?? config.StatusFile;
         if (string.IsNullOrWhiteSpace(path)) return scan ? Scanner.Cached(force) : Scanner.Peek();
         var full = Environment.ExpandEnvironmentVariables(path);
@@ -21,8 +23,9 @@ static class Snapshot
         {
             var normalized = Json.Normalize(File.ReadAllText(full));
             if (normalized != null && JsonNode.Parse(normalized)?["projects"] is JsonArray) lastValidStatus = normalized;
+            else StatusFileUnavailable = true;
         }
-        catch { }
+        catch { StatusFileUnavailable = true; }
         return lastValidStatus;
     }
 

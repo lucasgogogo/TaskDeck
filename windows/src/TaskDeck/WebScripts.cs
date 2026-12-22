@@ -73,6 +73,14 @@ static class WebScripts
       // 点到了什么：和苹果版 DeckWebView.mouseUp 里那一句判断同样的顺序。只有任务格子、头像才打开完整页面；
       // 状态块写着“等你”时返回 wait（打开完整页面并滚到那件事）；点在别处什么都不做。
       function hitAt(x, y) {
+        // 窄条盖在原卡上，不能让下面的头像、打卡或挂孔收到点击。
+        var target = document.elementFromPoint(x, y);
+        if (target && target.closest('#td-compact')) {
+          if (target.closest('#td-expand')) return 'expand';
+          if (target.closest('#td-compact-rec')) return 'compact-rec';
+          return '';
+        }
+        if (target && target.closest('#td-collapse')) return 'collapse';
         try { if (window.__deckHit) { var h = window.__deckHit(x, y); if (h) return h; } } catch (e) {}
         // 跳过看不见的开场动画层（.boot），找下面真正点到的东西。
         var el = null, stack = document.elementsFromPoint(x, y).filter(function (n) { return n.closest && !n.closest('.boot'); });

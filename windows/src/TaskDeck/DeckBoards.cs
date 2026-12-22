@@ -71,6 +71,7 @@ sealed partial class DeckForm
     public async Task ToggleBoardAsync(string kind, bool openOnly = false)
     {
         if (boardBusy || webEnv == null) return;
+        if (compact) SetCompact(false);  // 右键菜单打开随手记时，先恢复原卡
         boardBusy = true;
         try
         {
@@ -96,13 +97,18 @@ sealed partial class DeckForm
             created.Deactivate += (_, _) => { if (!state.Pinned && !created.IsDisposed) Native.SetWindowPos(created.Handle, Native.HWND_BOTTOM, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE); };
             await FillBoardAsync(kind, true);
         }
-        finally { boardBusy = false; }
+        finally { FinishBoardChange(); }
     }
 
     async Task FillBoardAsync(string kind, bool animate)
     {
         var b = board;
         if (b == null || b.IsDisposed) return;
+        if (kind == "todo" && !animate)
+        {
+            // 状态刷新不能重载正在输入的待办，也不能让藏起来的板子重新弹出。
+            if (compact || await b.RunAsync("!!document.getElementById('addin')?.value") != "false" || b.IsDisposed) return;
+        }
         var recap = CurrentRecap();
         string html;
         if (kind == "memo")
@@ -157,7 +163,7 @@ sealed partial class DeckForm
         {
             if (board == null || board.Kind != kind || boardBusy) return;
             boardBusy = true;
-            try { await FillBoardAsync(kind, false); } finally { boardBusy = false; }
+            try { await FillBoardAsync(kind, false); } finally { FinishBoardChange(); }
         }));
     }
 
@@ -224,6 +230,7 @@ sealed partial class DeckForm
             : Env("TASKDECK_OPEN_NOTEBOOK") != null ? "memo" : Env("TASKDECK_OPEN_MEETING") != null ? "meeting" : null;
         bool todoTick = Env("TASKDECK_TODO_SELFTEST") != null, todoAdd = Env("TASKDECK_TODO_ADD_SELFTEST") != null, untick = Env("TASKDECK_TODO_UNTICK_SELFTEST") != null;
         bool memoFlow = Env("TASKDECK_MEMO_FLOW") != null;
+        if (Env("TASKDECK_COMPACT_SELFTEST") != null) { await CompactSelfTestAsync(); return; }
         if (Env("TASKDECK_UI_SELFTEST") != null) { await UiSelfTestAsync(); return; }
         if (HostSelfTestWanted) { await HostSelfTestsAsync(); return; }
         if (kind == null && !todoTick && !todoAdd && !untick && !memoFlow) return;

@@ -124,12 +124,12 @@ sealed partial class DeckForm : Form
         }
     }
 
-    // 窗口大小、位置、异形裁剪。大小只由设计文件决定，不随任务多少变化。
+    // 窗口大小、位置、异形裁剪。窄条和完整工卡同宽，切换时保留左上角。
     // initial：第一次显示时用记住的位置；之后（DPI 变了）保持当前位置。
     void ApplyGeometry(bool initial)
     {
         float s = PxPerPoint;
-        var size = new Size((int)Math.Round(design.Width * s), (int)Math.Round(design.Height * s));
+        var size = new Size((int)Math.Round(design.Width * s), (int)Math.Round((compact ? CompactHeight : design.Height) * s));
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         Point origin;
         if (!initial) origin = Location;
@@ -139,8 +139,8 @@ sealed partial class DeckForm : Form
         if (!Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(new Rectangle(origin, size))))
             origin = new Point(area.Right - size.Width - (int)(24 * s), area.Top + (int)(24 * s));
         Bounds = new Rectangle(origin, size);
-        var region = design.VisibleRegion(s);
-        if (design.Slot.Count >= 3) { using var hole = DeckDesign.PathOf(design.Slot, s); region.Exclude(hole); }
+        var region = compact ? CompactRegion(s) : design.VisibleRegion(s);
+        if (!compact && design.Slot.Count >= 3) { using var hole = DeckDesign.PathOf(design.Slot, s); region.Exclude(hole); }
         var oldRegion = Region;
         Region = region;
         oldRegion?.Dispose();
@@ -155,7 +155,7 @@ sealed partial class DeckForm : Form
 
     void PlacePin()
     {
-        if (design.Slot.Count < 3) { pin.Hide(); return; }
+        if (compact || design.Slot.Count < 3) { pin.Hide(); return; }
         float s = PxPerPoint;
         if (slotShape == null || slotScale != s)
         {
@@ -179,7 +179,7 @@ sealed partial class DeckForm : Form
         Native.DwmSetWindowAttribute(Handle, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, 4);
         var wallpaper = Frost.WallpaperPath();
         var old = frost;
-        using var frostShape = design.FrostShape.Count >= 3 ? DeckDesign.PathOf(design.FrostShape, PxPerPoint) : null;
+        using var frostShape = !compact && design.FrostShape.Count >= 3 ? DeckDesign.PathOf(design.FrostShape, PxPerPoint) : null;
         frost = Frost.Render(Bounds, Screen.FromRectangle(Bounds).Bounds, wallpaper, Frost.DesktopColor(), reload, design.FrostColor, frostShape);
         old?.Dispose();
         Invalidate();
@@ -246,7 +246,7 @@ sealed partial class DeckForm : Form
         core.SetVirtualHostNameToFolderMapping(Host, Paths.WebDir, CoreWebView2HostResourceAccessKind.Allow);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebScripts.Bridge);
         await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.DECK_DESIGN = {design.Json};");
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(WebScripts.AtDocumentEnd(WebScripts.DeckLayer(design)));
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(WebScripts.AtDocumentEnd(WebScripts.DeckLayer(design) + "\n;" + CompactScript));
         await core.AddScriptToExecuteOnDocumentCreatedAsync(WebScripts.Input(0.5 * deckScale));
         core.WebMessageReceived += OnWebMessage;
         core.NavigationCompleted += async (_, args) =>
@@ -326,8 +326,17 @@ sealed partial class DeckForm : Form
     // 点在别处什么都不做（免得点下班、录音时误点进去）。
     void OnDeckClick(string hit)
     {
+        if (compact)
+        {
+            if (hit == "expand") SetCompact(false);
+            else if (hit == "compact-rec") ToggleRecording();
+            return;
+        }
         switch (hit)
         {
+            case "collapse":
+                _ = CollapseAsync();
+                break;
             case "duty":
                 ToggleDuty();
                 break;
@@ -376,7 +385,7 @@ sealed partial class DeckForm : Form
         string path;
         try { path = string.IsNullOrWhiteSpace(configured) ? "" : Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured)); }
         catch { path = ""; }
-        if (path.Equals(watchedStatusPath, StringComparison.OrdinalIgnoreCase)) return;
+        if (path.Equals(watchedStatusPath, StringComparison.OrdinalIgnoreCase) && (path.Length == 0 || statusWatcher != null)) return;
         statusWatcher?.Dispose(); statusWatcher = null;
         watchedStatusPath = path;
         if (path.Length == 0 || !Directory.Exists(Path.GetDirectoryName(path))) return;
@@ -436,6 +445,12 @@ sealed partial class DeckForm : Form
     {
         if (!ready || web.CoreWebView2 == null) return;
         var snapshot = Snapshot.Current(config, state.HiddenTasks ?? new(), scan: false);
+        // 外部文件暂时读不到时主卡仍保留上一次结果。窄条单独提示，避免把旧结果一直显示为正常。
+        if (force || sourceUnavailable != Snapshot.StatusFileUnavailable)
+        {
+            sourceUnavailable = Snapshot.StatusFileUnavailable;
+            _ = web.CoreWebView2.ExecuteScriptAsync($"window.__compactSource?.({(sourceUnavailable ? "false" : "true")})");
+        }
         if (snapshot == lastPushed && !force) return;
         // 还没有数据（第一次扫描没完成、status_file 读不到）时，也先把名字和头像填上。
         var push = snapshot.Length == 0 ? "" : $"window.__push && window.__push({snapshot}); ";

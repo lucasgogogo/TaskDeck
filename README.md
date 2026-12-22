@@ -6,14 +6,15 @@
 
 | 系统 | 下载文件 | 安装方法 |
 | --- | --- | --- |
-| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.3.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-Setup-0.2.3.exe) | 双击安装，已包含 .NET 8 桌面运行库。 |
-| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
+| **Windows 10/11，64 位** | [TaskDeck-Setup-0.2.4.exe](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.22/TaskDeck-Setup-0.2.4.exe) | 双击安装，已包含 .NET 8 桌面运行库。 |
+| **Mac，macOS 13 及以上** | [TaskDeck-mac-2026-12-11.dmg](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.22/TaskDeck-mac-2026-12-11.dmg) | 打开镜像，把 TaskDeck 拖到“应用程序”。支持苹果芯片和英特尔芯片。 |
 
-已安装 .NET 8 桌面运行库的 Windows 用户也可下载[压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.15/TaskDeck-Windows-0.2.3.zip)，解压后双击“安装.bat”。收藏[最新版下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)，以后更新都用这个地址。Mac 沿用 12 月 11 日的安装包，已经安装的用户无需重复安装。
+已安装 .NET 8 桌面运行库的 Windows 用户也可下载[压缩包](https://github.com/lucasgogogo/TaskDeck/releases/download/v2026.12.22/TaskDeck-Windows-0.2.4.zip)，解压后双击“安装.bat”。收藏[最新版下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)，以后更新都用这个地址。Mac 沿用 12 月 11 日的安装包，已经安装的用户无需重复安装。
 
 ## 一张工卡能帮你做什么
 
 - **桌面工卡**　把工卡钉在桌面，瞄一眼就知道哪件事需要你处理。
+- **一键收起**　Windows 版能缩成一行，留出桌面空间，照样能看任务状态、开关录音。
 - **自动巡查**　每 5 分钟检查一次电脑上的定时任务、Claude 定时任务和 Codex 自动任务，省去逐个打开应用查看的时间。
 - **故障提醒**　任务出错时卡片变红，点开就能看到哪一项出了问题。
 - **减少误报**　Windows 版会区分 Codex 自动运行和手动聊天，中断一次追问也不会把已完成的任务标成失败。

@@ -180,7 +180,7 @@ static class SelfTestGate
         "TASKDECK_OPEN_MEETING", "TASKDECK_MEETING_DELETE_SELFTEST", "TASKDECK_DAILY_DELETE_SELFTEST", "TASKDECK_OPEN_FULL",
         "TASKDECK_SKIN_SWITCH_SELFTEST", "TASKDECK_REPLY_DRYRUN",
         // Windows 版加的：把工卡上每一格点一遍并存图、在完整页面上点“叫 AI 来修”和“忽略”。
-        "TASKDECK_TOUR_SELFTEST", "TASKDECK_FIX_SELFTEST", "TASKDECK_IGNORE_SELFTEST",
+        "TASKDECK_TOUR_SELFTEST", "TASKDECK_FIX_SELFTEST", "TASKDECK_IGNORE_SELFTEST", "TASKDECK_COMPACT_SELFTEST",
     };
 
     // 返回 0 表示可以继续；2 表示不许运行。
@@ -196,6 +196,14 @@ static class SelfTestGate
         // 临时文件夹不能是真实数据文件夹、在它里面，或者是它的上级（%APPDATA%\TaskDeck 和 %LOCALAPPDATA%\TaskDeck 都算）。
         if (!Paths.IsTestDir)
             return Refuse($"TASKDECK_SUPPORT_DIR={Paths.SupportDir} 碰到了真实数据文件夹（{Paths.RealSupportDir} 或 {Paths.RealLocalDir}），自检不许在这里跑。没有运行。");
+        if (selfTest.Contains("TASKDECK_COMPACT_SELFTEST"))
+        {
+            // 建窗口前必须锁定示例文件，避免漏传时退回本机扫描和邮箱。
+            var sample = Path.Combine(Paths.SupportDir, "compact-status.json");
+            if (Environment.GetEnvironmentVariable("TASKDECK_STATUS") != sample || !File.Exists(sample)
+                || (File.GetAttributes(sample) & FileAttributes.ReparsePoint) != 0)
+                return Refuse("窄条自检需要临时目录里的 compact-status.json。没有运行。");
+        }
         return 0;
     }
 

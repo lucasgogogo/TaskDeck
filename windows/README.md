@@ -2,13 +2,20 @@
 
 ## 安装
 
-到[本版下载页](https://github.com/lucasgogogo/TaskDeck/releases/tag/v2026.12.15)下载 `TaskDeck-Setup-0.2.3.exe`，双击安装。安装程序包含 .NET 8 桌面运行库，不需要管理员权限，程序装在当前用户的目录中。此版没有代码签名，请核对下载地址和发布页列出的校验值。以后的版本都能在[最新版下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)找到。
+到[本版下载页](https://github.com/lucasgogogo/TaskDeck/releases/tag/v2026.12.22)下载 `TaskDeck-Setup-0.2.4.exe`，双击安装。安装程序包含 .NET 8 桌面运行库，不需要管理员权限，程序装在当前用户的目录中。此版没有代码签名，请核对下载地址和发布页列出的校验值。以后的版本都能在[最新版下载页](https://github.com/lucasgogogo/TaskDeck/releases/latest)找到。
 
-也可以下载 `TaskDeck-Windows-0.2.3.zip`，解压后双击“安装.bat”。这种方式需要电脑已装 .NET 8 桌面运行库。Windows 10 若缺少 WebView2，需先安装微软的 WebView2 Runtime。
+也可以下载 `TaskDeck-Windows-0.2.4.zip`，解压后双击“安装.bat”。这种方式需要电脑已装 .NET 8 桌面运行库。Windows 10 若缺少 WebView2，需先安装微软的 WebView2 Runtime。
 
 更新时运行新版安装程序。安装器会先让运行中的工卡退出；录音中的话会先保存已录的部分。程序数据保存在本机 `%APPDATA%\TaskDeck` 和 `%LOCALAPPDATA%\TaskDeck`，升级不会清掉。卸载入口在 Windows“设置 → 应用”或开始菜单。
 
-## 0.2.3 有什么变化
+## 0.2.4 新增窄条模式
+
+点「收起」，工卡就缩成一行。苹果风和 Loopy 的按钮在右下角，EVA 的在顶部。点「展开」恢复完整工卡。
+
+- **看状态**　绿点表示「正常」。红点表示有异常，黄点表示有待处理的事或正在修复，两种情况都显示「有问题」。状态恢复后会自动更新。
+- **开关录音**　在窄条上就能开始或停止录音。收起和展开都不会打断录音，也不会自动开始录音。
+
+## 0.2.3 的更新
 
 - **切换助手**　右键点工卡或托盘图标，选择「切换 AI 模型」。勾选的是当前助手，新助手试连成功后自动保存。若设置窗口已打开，请在第 03 项试连并保存。
 - **修复任务**　工作台会显示「叫谁来修」，试连期间暂时不能提交新修复。切换也会影响之后的总结和邮件筛选，不会更改本地语音模型。这里选的是助手，具体模型版本由各自的命令行工具决定。

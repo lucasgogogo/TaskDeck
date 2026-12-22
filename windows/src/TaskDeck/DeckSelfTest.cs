@@ -166,6 +166,15 @@ sealed partial class DeckForm
                 g.Clear(Color.FromArgb(128, 128, 128));
                 // 板子塞在卡背后的那一段已经从板子的形状里挖掉了，所以先画哪个都一样。
                 DrawWindow(g, this, area, deckPng, frost);
+                if (pin.Visible && design.Slot.Count >= 3)
+                {
+                    var saved = g.Save();
+                    g.TranslateTransform(Left - area.Left, Top - area.Top);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using var slot = DeckDesign.PathOf(design.Slot, PxPerPoint);
+                    PinOverlay.PaintSlot(g, slot, state.Pinned, false, PxPerPoint);
+                    g.Restore(saved);
+                }
                 if (b != null) DrawWindow(g, b, area, boardPng, null);
             }
             var file = Path.Combine(ShotsDir, name + ".png");

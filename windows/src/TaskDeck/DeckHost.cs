@@ -120,7 +120,7 @@ sealed partial class DeckForm
             if (board != null && board.Kind == "todo" && !boardBusy)
             {
                 boardBusy = true;
-                try { await FillBoardAsync("todo", false); } finally { boardBusy = false; }
+                try { await FillBoardAsync("todo", false); } finally { FinishBoardChange(); }
             }
         }
     }

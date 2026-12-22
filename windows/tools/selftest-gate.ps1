@@ -18,7 +18,7 @@ $keys = @("TASKDECK_DUTY_SELFTEST", "TASKDECK_TODO_UNTICK_SELFTEST", "TASKDECK_T
           "TASKDECK_HOME", "TASKDECK_SCHEDULED_FIXTURE", "TASKDECK_CONFIG",
           "TASKDECK_WHISPER", "TASKDECK_CLAUDE", "TASKDECK_NOTEBOOK", "TASKDECK_MAIL_FIXTURE", "TASKDECK_AI_TOOL", "TASKDECK_UI_SELFTEST",
           "TASKDECK_OPEN_MEETING", "TASKDECK_MEETING_DELETE_SELFTEST", "TASKDECK_DAILY_DELETE_SELFTEST", "TASKDECK_OPEN_FULL",
-          "TASKDECK_SKIN_SWITCH_SELFTEST", "TASKDECK_REPLY_DRYRUN", "TASKDECK_TOUR_SELFTEST", "TASKDECK_FIX_SELFTEST", "TASKDECK_IGNORE_SELFTEST")
+          "TASKDECK_SKIN_SWITCH_SELFTEST", "TASKDECK_REPLY_DRYRUN", "TASKDECK_TOUR_SELFTEST", "TASKDECK_FIX_SELFTEST", "TASKDECK_IGNORE_SELFTEST", "TASKDECK_COMPACT_SELFTEST")
 $real = Join-Path $env:APPDATA "TaskDeck"
 $realLocal = Join-Path $env:LOCALAPPDATA "TaskDeck"
 # 真实数据文件夹的“指纹”：每个文件的路径、大小、修改时间。测试前后必须一样。
@@ -38,7 +38,8 @@ $failed = 0
 # 在干净的环境变量里跑一次程序，返回退出码。
 function Invoke-Deck([hashtable]$envs, [string[]]$extra) {
     $saved = @{}
-    foreach ($k in $keys + @("TASKDECK_SUPPORT_DIR")) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $null) }
+    # PowerShell 7 传 $null 会留下空字符串，程序仍然能读到这个自检开关。
+    foreach ($k in $keys + @("TASKDECK_SUPPORT_DIR")) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, [NullString]::Value) }
     foreach ($k in $envs.Keys) { [Environment]::SetEnvironmentVariable($k, $envs[$k]) }
     try {
         # 程序往标准错误写说明；PowerShell 5.1 会把它当成错误，这里只要文字和退出码。
@@ -46,7 +47,10 @@ function Invoke-Deck([hashtable]$envs, [string[]]$extra) {
         $script:lastOutput = & $Exe @extra 2>&1 | Out-String
         return $LASTEXITCODE
     } finally {
-        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+        foreach ($k in $saved.Keys) {
+            if ($null -eq $saved[$k]) { [Environment]::SetEnvironmentVariable($k, [NullString]::Value) }
+            else { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+        }
     }
 }
 
@@ -73,6 +77,7 @@ Test-Case "parent of real dir (APPDATA)" 2 @{ "TASKDECK_MEMO_SELFTEST" = "1"; "T
 Test-Case "LOCALAPPDATA TaskDeck" 2 @{ "TASKDECK_MEMO_SELFTEST" = "1"; "TASKDECK_SUPPORT_DIR" = $realLocal } @("--check-gate")
 Test-Case "malformed path" 2 @{ "TASKDECK_MEMO_SELFTEST" = "1"; "TASKDECK_SUPPORT_DIR" = "C:\a\b:c:d" } @("--check-gate")
 # 3. 临时文件夹：放行。
+Test-Case "compact without fixture" 2 @{ "TASKDECK_COMPACT_SELFTEST" = "1"; "TASKDECK_SUPPORT_DIR" = $temp } @("--check-gate")
 Test-Case "temp support dir: TASKDECK_MEMO_SELFTEST" 0 @{ "TASKDECK_MEMO_SELFTEST" = "1"; "TASKDECK_SUPPORT_DIR" = $temp } @("--check-gate")
 
 $after = if ($SkipRealStamp) { "skipped" } else { Get-RealStamp }

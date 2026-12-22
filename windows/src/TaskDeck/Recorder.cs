@@ -71,6 +71,23 @@ sealed class Recorder : IDisposable
         if (IsRecording) return null;
         ui = SynchronizationContext.Current;
         if (ui == null) return "录音只能从工卡界面开始。";   // 出状况时要回到界面线程处理
+        // 窄条自检只喂合成声音，不打开任何音频设备。文件写入、停止和状态通知沿用正常流程。
+        if (Environment.GetEnvironmentVariable("TASKDECK_COMPACT_SELFTEST") != null)
+        {
+            if (!Paths.IsTestDir) return "模拟音源只允许在临时数据目录使用。";
+            OpenSegment(DateTime.Now);
+            nextHour = DateTime.MaxValue; // 模拟源只测同一段是否连续，避免整点切段影响断言
+            var tone = new byte[SampleRate * 2 / 10];
+            for (int i = 0; i < tone.Length / 2; i++)
+                BitConverter.TryWriteBytes(tone.AsSpan(i * 2), (short)(1000 * Math.Sin(2 * Math.PI * 440 * i / SampleRate)));
+            IsRecording = true;
+            StartedAt = DateTimeOffset.Now;
+            watchdog = new System.Windows.Forms.Timer { Interval = 100 };
+            watchdog.Tick += (_, _) => Write(tone);
+            watchdog.Start();
+            Changed?.Invoke(null);
+            return null;
+        }
         if (waveInGetNumDevs() == 0) return "这台电脑现在没有麦克风（蓝牙耳机没连上也算），没开始录。";
         var id = DeviceId(microphone, out bool found);
         if (!found) notice?.Invoke($"选的麦克风（{microphone}）现在不在，这次改用系统默认的麦克风录。");
